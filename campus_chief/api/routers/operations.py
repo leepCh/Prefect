@@ -1,0 +1,182 @@
+"""Thin REST wrappers for schedule, capture, approvals and actions."""
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from campus_chief.services.schedule import get_schedule_and_deadlines
+from campus_chief.services.deadlines import log_verbal_deadline
+from campus_chief.services.approvals import list_approvals, approve, reject
+from campus_chief.services.actions import execute_approved_action
+from campus_chief.services.emails import sync_emails
+from campus_chief.services.forms import prepare_form_url, distill_web_form, submit_form_answers
+from campus_chief.services.console import list_documents, list_deadlines, dismiss_deadline, load_demo_seed
+from campus_chief.services.knowledge import search_knowledge_base
+from campus_chief.config import settings
+from pathlib import Path
+from fastapi.responses import FileResponse
+from campus_chief.services.emails import store_pasted_email
+
+router = APIRouter()
+
+
+class VerbalCapture(BaseModel):
+    """A note and fixed reference timestamp for deadline extraction."""
+    raw_note: str
+    reference_iso: str
+
+
+class ApproveRequest(BaseModel):
+    """Optional edited approval payload."""
+    edited_payload: dict | None = None
+
+
+class PasteEmail(BaseModel):
+    """Email fields accepted by the local paste adapter."""
+    message_id: str
+    subject: str
+    sender: str = ""
+    body: str
+    received_at: str
+
+
+class FormPrepareRequest(BaseModel):
+    """Google Form URL to distill and prepare for user review."""
+    url: str
+
+
+class FormAnswersRequest(BaseModel):
+    """User values for missing fields on a pending form action."""
+    action_id: int
+    answers: dict[str, str]
+
+
+@router.get("/schedule")
+def schedule(start: str, end: str) -> dict:
+    """Get daily timetable, calendar events and deadlines."""
+    return get_schedule_and_deadlines(start, end)
+
+
+@router.post("/capture/verbal")
+def capture_verbal(body: VerbalCapture) -> dict:
+    """Capture a spoken deadline as a pending approval."""
+    return log_verbal_deadline(body.raw_note, body.reference_iso)
+
+
+@router.get("/approvals")
+def approvals(status: str = "awaiting_approval") -> list[dict]:
+    """List approval cards, including approved actions for execution."""
+    return list_approvals(status)
+
+
+@router.post("/approvals/{action_id}/approve")
+def approval_approve(action_id: int, body: ApproveRequest | None = None) -> dict:
+    """Approve an action through REST."""
+    try:
+        return approve(action_id, body.edited_payload if body else None)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/approvals/{action_id}/reject")
+def approval_reject(action_id: int) -> dict:
+    """Reject an action through REST."""
+    try:
+        return reject(action_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/actions/{action_id}/execute")
+def action_execute(action_id: int) -> dict:
+    """Execute a previously approved action."""
+    try:
+        return execute_approved_action(action_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+
+
+@router.post("/emails/paste")
+def paste_email(body: PasteEmail) -> dict[str, bool]:
+    """Store an email for the paste source adapter."""
+    return store_pasted_email(body.model_dump())
+
+
+@router.post("/sync/emails")
+def sync_email_endpoint(force: bool = False, max_results: int = 50) -> dict:
+    """Run an email sync and return deadline approval cards."""
+    return sync_emails(max_results=max_results, force=force)
+
+
+@router.post("/forms/prepare")
+def form_prepare(body: FormPrepareRequest) -> dict:
+    """Distill a Google Form and queue evidence-backed answers for review."""
+    result = prepare_form_url(body.url)
+    if not result.get("action_id"):
+        raise HTTPException(422, result.get("message", "Unsupported form"))
+    return result
+
+
+@router.get("/documents")
+def documents_list() -> list[dict]:
+    """List registered documents."""
+    return list_documents()
+
+
+@router.get("/deadlines")
+def deadlines_list(status: str | None = None) -> list[dict]:
+    """List deadlines, optionally filtered by status."""
+    try:
+        return list_deadlines(status)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/deadlines/{deadline_id}/dismiss")
+def deadline_dismiss(deadline_id: int) -> dict[str, bool]:
+    """Dismiss a deadline."""
+    if not dismiss_deadline(deadline_id):
+        raise HTTPException(404, "Unknown deadline id")
+    return {"dismissed": True}
+
+
+@router.post("/dev/seed")
+def dev_seed() -> dict[str, int]:
+    """Load repeatable demo data when DEMO_MODE is enabled."""
+    try:
+        return load_demo_seed()
+    except PermissionError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.get("/forms/distill")
+def form_distill(url: str) -> dict:
+    """Read public fields from a Google Form in attached Chrome."""
+    return distill_web_form(url)
+
+
+@router.post("/forms/answers")
+def form_answers(body: FormAnswersRequest) -> dict:
+    """Add answers to an existing pending form approval card."""
+    try:
+        return submit_form_answers(body.action_id, body.answers)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.get("/exports/{filename}")
+def export_download(filename: str) -> FileResponse:
+    """Download one generated ICS export by a sanitized filename."""
+    if Path(filename).name != filename or "/" in filename or "\\" in filename or not filename.endswith(".ics"):
+        raise HTTPException(400, "Invalid export filename")
+    target = settings.data_dir / "exports" / filename
+    if not target.is_file():
+        raise HTTPException(404, "Export not found")
+    return FileResponse(target, media_type="text/calendar", filename=filename)

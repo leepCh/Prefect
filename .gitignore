@@ -1,0 +1,13 @@
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+seed/
+*.py[cod]
+*.egg-info/
+*.db
+chroma_db/
+uploads/
+exports/
+llm_outputs*.jsonl*
+ASSUMPTIONS.md

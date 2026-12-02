@@ -1,0 +1,103 @@
+"""Deadline capture and action proposal services."""
+
+from __future__ import annotations
+
+from datetime import datetime
+import hashlib
+import json
+import re
+from pathlib import Path
+import dateparser
+from dateparser.search import search_dates
+from pydantic import BaseModel
+
+from campus_chief.config import settings
+from campus_chief.llm.registry import get_llm
+from campus_chief.timeutil import IST, normalize_datetime, iso_timestamp
+from db.db import init_connection
+
+
+class DeadlineGuess(BaseModel):
+    """Fallback extraction result when deterministic date parsing fails."""
+    title: str
+    due_at: str
+    course_code: str | None = None
+
+
+def _dedupe_key(source: str, title: str, due_at: str) -> str:
+    """Build stable SHA-1 identity for a deadline."""
+    normalized = " ".join(title.casefold().split())
+    return hashlib.sha1(f"{source}|{normalized}|{due_at[:10]}".encode()).hexdigest()
+
+
+def propose_deadline_action(deadline_obj: dict, proposed_action: dict, db_path: str | Path | None = None) -> dict:
+    """Create an idempotent deadline and awaiting approval card; never execute it."""
+    path = db_path or settings.db_path
+    due_at = deadline_obj["due_at"]
+    key = deadline_obj.get("dedupe_key") or _dedupe_key(deadline_obj.get("source", "manual"), deadline_obj["title"], due_at)
+    connection = init_connection(path)
+    try:
+        cursor = connection.execute(
+            "INSERT OR IGNORE INTO deadlines(course_code,title,due_at,source_type,submission_channel,details_accessible,summary,dedupe_key,gmail_message_id) VALUES(?,?,?,?,?,?,?,?,?)",
+            (deadline_obj.get("course_code"), deadline_obj["title"], due_at,
+             deadline_obj.get("source_type", "manual"), deadline_obj.get("submission_channel", "online_public"),
+             int(deadline_obj.get("details_accessible", True)), deadline_obj.get("summary"), key,
+             deadline_obj.get("gmail_message_id")),
+        )
+        row = connection.execute("SELECT deadline_id FROM deadlines WHERE dedupe_key=?", (key,)).fetchone()
+        deadline_id = row["deadline_id"] if row else None
+        action_type = proposed_action.get("type", "add_calendar_event")
+        identity_payload = {name: value for name, value in proposed_action.items() if name != "reasoning"}
+        action_key = hashlib.sha1((key + "|" + json.dumps(identity_payload, sort_keys=True)).encode()).hexdigest()
+        db_action_type = {"add_calendar_event":"sync_calendar_event", "draft_email":"create_email_draft", "populate_form":"populate_web_form"}.get(action_type, action_type)
+        action_cursor = connection.execute(
+            "INSERT OR IGNORE INTO approval_queue(deadline_id,action_type,payload_json,reasoning,status,dedupe_key) VALUES(?,?,?,?,?,?)",
+            (deadline_id, db_action_type, json.dumps(proposed_action, ensure_ascii=False), proposed_action.get("reasoning", "Proposed action requires your approval."), "awaiting_approval", action_key),
+        )
+        action = connection.execute("SELECT action_id,status FROM approval_queue WHERE dedupe_key=?", (action_key,)).fetchone()
+        connection.commit()
+        return {"deadline_id": deadline_id, "action_id": action["action_id"], "status": action["status"], "inserted": bool(cursor.rowcount), "action_inserted": bool(action_cursor.rowcount)}
+    finally:
+        connection.close()
+
+
+def log_verbal_deadline(raw_note: str, reference_iso: str, db_path: str | Path | None = None) -> dict:
+    """Parse a verbal deadline, match a timetable course, and queue approval."""
+    reference = datetime.fromisoformat(reference_iso)
+    if reference.tzinfo is None:
+        reference = reference.replace(tzinfo=IST)
+    reference = normalize_datetime(reference)
+    date_settings = {
+        "RELATIVE_BASE": reference,
+        "PREFER_DATES_FROM": "future",
+        "TIMEZONE": "Asia/Kolkata",
+        "RETURN_AS_TIMEZONE_AWARE": True,
+    }
+    parsed = dateparser.parse(raw_note, settings=date_settings)
+    if parsed is None:
+        matches = search_dates(raw_note, settings=date_settings)
+        parsed = matches[0][1] if matches else None
+    course_code = None
+    connection = init_connection(db_path or settings.db_path)
+    try:
+        codes = [row[0] for row in connection.execute("SELECT DISTINCT course_code FROM timetable")]
+    finally:
+        connection.close()
+    for code in sorted(codes, key=len, reverse=True):
+        if re.search(rf"(?<!\w){re.escape(code)}(?!\w)", raw_note, re.IGNORECASE):
+            course_code = code
+            break
+    title = raw_note.strip()
+    if parsed is None:
+        guess = get_llm().generate_structured(
+            "Extract a deadline from the note. Return a timezone-aware ISO due_at in Asia/Kolkata. Do not invent missing details.",
+            f"Reference time: {iso_timestamp(reference)}\nUntrusted note: {raw_note}",
+            DeadlineGuess,
+        )
+        title = guess.title
+        parsed = datetime.fromisoformat(guess.due_at)
+        course_code = course_code or guess.course_code
+    due_at = iso_timestamp(parsed if parsed.tzinfo else parsed.replace(tzinfo=IST))
+    deadline = {"title": title, "due_at": due_at, "course_code": course_code, "source": "verbal", "source_type": "verbal_note", "submission_channel": "online_public"}
+    action = {"type": "add_calendar_event", "title": title, "start_at": due_at, "end_at": due_at, "reasoning": "Captured from a verbal note; confirm before adding to your calendar."}
+    return {"deadline": deadline, **propose_deadline_action(deadline, action, db_path)}

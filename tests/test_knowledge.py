@@ -1,0 +1,52 @@
+"""Knowledge chunking, ingest, hybrid filter and deletion tests."""
+
+from reportlab.pdfgen import canvas
+
+from campus_chief.config import settings
+from campus_chief.knowledge.search import search_knowledge_base
+from campus_chief.knowledge.store import COLLECTION_NAME, delete_document, get_collection, ingest_document
+from campus_chief.services.knowledge import answer_chat
+from campus_chief.llm.fake import FakeProvider
+from db.db import get_connection, init_connection
+
+
+def _pdf(path, text):
+    pdf = canvas.Canvas(str(path))
+    pdf.drawString(50, 750, text)
+    pdf.drawString(50, 730, ("Course material about algorithms, assignments, and campus information. " * 4))
+    pdf.save()
+
+
+def test_ingest_search_idempotency_filter_and_delete(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path / "data")
+    settings.data_dir.mkdir()
+    init_connection(settings.db_path).close()
+    first, second = tmp_path / "daa.pdf", tmp_path / "os.pdf"
+    _pdf(first, "DAA course plan sorting algorithms")
+    _pdf(second, "OS course plan process scheduling")
+    one = ingest_document(first, "course_plan", "DAA")
+    two = ingest_document(second, "course_plan", "OS")
+    assert ingest_document(first, "course_plan", "DAA")["inserted"] is False
+    result = search_knowledge_base("sorting algorithms", course_code="DAA")
+    assert result["results"] and {row["doc_id"] for row in result["results"]} == {one["doc_id"]}
+    result = search_knowledge_base("course plan", doc_type="course_plan", course_code="OS")
+    assert result["results"] and {row["doc_id"] for row in result["results"]} == {two["doc_id"]}
+    collection = get_collection()
+    assert collection.metadata["hnsw:space"] == "cosine"
+    assert delete_document(one["doc_id"])
+    connection = get_connection(settings.db_path)
+    try:
+        assert connection.execute("SELECT 1 FROM documents WHERE doc_id=?", (one["doc_id"],)).fetchone() is None
+    finally:
+        connection.close()
+    assert collection.get(where={"doc_id": one["doc_id"]})["ids"] == []
+
+
+def test_chat_uses_grounded_context_and_returns_citations(monkeypatch):
+    evidence = {"results":[{"text":"A fact about the DAA course.","doc_id":"doc_x","filename":"daa.pdf","page":2,"score":0.9,"citation":"daa.pdf p.2"}],"fallback":False}
+    fake = FakeProvider(["The DAA course fact is available [daa.pdf p.2]."])
+    monkeypatch.setattr("campus_chief.services.knowledge.search_knowledge_base", lambda *args, **kwargs: evidence)
+    monkeypatch.setattr("campus_chief.services.knowledge.get_llm", lambda: fake)
+    result = answer_chat("Tell me about DAA")
+    assert result["citations"] == ["daa.pdf p.2"]
+    assert "answer only from the provided context" in fake.calls[0]["system"].lower()

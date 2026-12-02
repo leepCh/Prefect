@@ -1,0 +1,182 @@
+"""Thin HTTP-only client for the local Campus Chief API."""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+import httpx
+from dotenv import load_dotenv
+
+load_dotenv()
+BASE_URL = os.getenv("BACKEND_URL", "http://127.0.0.1:8000").rstrip("/")
+TIMEOUT = 30.0
+LONG_TIMEOUT = 120.0
+
+
+def demo_mode() -> bool:
+    """Return whether the console process has demo mode enabled."""
+    return os.getenv("DEMO_MODE", "0") == "1"
+
+
+class APIError(RuntimeError):
+    """An HTTP error response returned by the backend."""
+
+    def __init__(self, status_code: int, body: str) -> None:
+        """Store the response status and body for a concise UI error."""
+        self.status_code = status_code
+        self.body = body
+        super().__init__(f"HTTP {status_code}: {body}")
+
+
+def request(method: str, path: str, *, params: dict | None = None, json_body: Any = None, data: dict | None = None, files: dict | None = None, timeout: float = TIMEOUT, raw: bool = False) -> Any:
+    """Send one request and return decoded JSON or response bytes."""
+    headers = {}
+    token = os.getenv("API_TOKEN")
+    if token:
+        headers["X-API-Token"] = token
+    response = httpx.request(method, BASE_URL + path, params=params, json=json_body, data=data, files=files, headers=headers, timeout=timeout)
+    if response.is_error:
+        raise APIError(response.status_code, response.text)
+    return response.content if raw else response.json()
+
+
+def health() -> dict:
+    """Fetch backend health."""
+    return request("GET", "/health")
+
+
+def providers() -> dict:
+    """Fetch configured LLM provider information."""
+    return request("GET", "/llm/providers")
+
+
+def llm_logs(limit: int = 10) -> dict:
+    """Fetch recent model responses and errors for local debugging."""
+    return request("GET", "/llm/logs", params={"limit": limit})
+
+
+def seed() -> dict:
+    """Load demo data."""
+    return request("POST", "/dev/seed")
+
+
+def schedule(start: str, end: str) -> dict:
+    """Fetch a schedule range."""
+    return request("GET", "/schedule", params={"start": start, "end": end})
+
+
+def parse_calendar(file_name: str, content: bytes, academic_year_hint: str, mode: str) -> dict:
+    """Upload and parse an academic calendar PDF for review."""
+    return request("POST", "/calendar/parse", data={"academic_year_hint": academic_year_hint, "mode": mode, "commit": "false"}, files={"file": (file_name, content, "application/pdf")}, timeout=LONG_TIMEOUT)
+
+
+def commit_calendar(doc_id: str, drafts: list[dict]) -> dict:
+    """Commit edited calendar drafts."""
+    return request("POST", "/calendar/commit", json_body={"doc_id": doc_id, "drafts": drafts})
+
+
+def calendar_events(start: str, end: str) -> list[dict]:
+    """Fetch calendar events in a range."""
+    return request("GET", "/calendar/events", params={"start": start, "end": end})
+
+
+def documents() -> list[dict]:
+    """List indexed documents."""
+    return request("GET", "/documents")
+
+
+def ingest_document(file_name: str, content: bytes, doc_type: str, course_code: str = "") -> dict:
+    """Upload and index a non-calendar PDF."""
+    data = {"doc_type": doc_type}
+    if course_code:
+        data["course_code"] = course_code
+    return request("POST", "/documents/ingest", data=data, files={"file": (file_name, content, "application/pdf")}, timeout=LONG_TIMEOUT)
+
+
+def delete_document(doc_id: str) -> dict:
+    """Delete one indexed document."""
+    return request("DELETE", f"/documents/{doc_id}")
+
+
+def knowledge_search(query: str, doc_type: str = "", course_code: str = "", k: int = 4) -> dict:
+    """Run semantic knowledge search."""
+    params = {"query": query, "k": k}
+    if doc_type:
+        params["doc_type"] = doc_type
+    if course_code:
+        params["course_code"] = course_code
+    return request("GET", "/knowledge/search", params=params)
+
+
+def chat(message: str, course_code: str = "") -> dict:
+    """Ask the grounded chat endpoint."""
+    body = {"message": message}
+    if course_code:
+        body["course_code"] = course_code
+    return request("POST", "/chat", json_body=body, timeout=LONG_TIMEOUT)
+
+
+def capture_verbal(raw_note: str, reference_iso: str) -> dict:
+    """Capture a verbal deadline."""
+    return request("POST", "/capture/verbal", json_body={"raw_note": raw_note, "reference_iso": reference_iso})
+
+
+def approvals(status: str = "all") -> list[dict]:
+    """List pending and approved actions."""
+    return request("GET", "/approvals", params={"status": status})
+
+
+def approve(action_id: int, edited_payload: dict) -> dict:
+    """Approve an edited action payload."""
+    return request("POST", f"/approvals/{action_id}/approve", json_body={"edited_payload": edited_payload})
+
+
+def reject(action_id: int) -> dict:
+    """Reject an action."""
+    return request("POST", f"/approvals/{action_id}/reject")
+
+
+def execute(action_id: int) -> dict:
+    """Execute an already approved action."""
+    return request("POST", f"/actions/{action_id}/execute")
+
+
+def download_export(filename: str) -> bytes:
+    """Download one generated ICS export."""
+    return request("GET", f"/exports/{filename}", raw=True)
+
+
+def deadlines(status: str = "") -> list[dict]:
+    """List deadlines with an optional status filter."""
+    return request("GET", "/deadlines", params={"status": status} if status else None)
+
+
+def dismiss_deadline(deadline_id: int) -> dict:
+    """Dismiss a deadline."""
+    return request("POST", f"/deadlines/{deadline_id}/dismiss")
+
+
+def sync_emails(force: bool = False) -> dict:
+    """Run email synchronization."""
+    return request("POST", "/sync/emails", params={"force": force})
+
+
+def paste_email(message_id: str, subject: str, sender: str, body: str, received_at: str) -> dict:
+    """Store a pasted email for local sync."""
+    return request("POST", "/emails/paste", json_body={"message_id":message_id,"subject":subject,"sender":sender,"body":body,"received_at":received_at})
+
+
+def distill_form(url: str) -> dict:
+    """Distill Google Form field metadata."""
+    return request("GET", "/forms/distill", params={"url": url}, timeout=LONG_TIMEOUT)
+
+
+def prepare_form(url: str) -> dict:
+    """Prepare evidence-backed answers and queue a form approval."""
+    return request("POST", "/forms/prepare", json_body={"url": url}, timeout=LONG_TIMEOUT)
+
+
+def submit_form_answers(action_id: int, answers: dict[str, str]) -> dict:
+    """Add answers to a pending form action."""
+    return request("POST", "/forms/answers", json_body={"action_id": action_id, "answers": answers})
