@@ -1,0 +1,61 @@
+# Campus Chief of Staff
+
+Campus Chief of Staff is a local-first assistant for keeping campus schedules, academic documents, deadlines, and related tasks in one place. It provides a FastAPI backend, a Streamlit web console, and an optional MCP server.
+
+## What it can do
+
+- **View a daily campus dashboard:** See classes, calendar events, and deadlines due for a selected day.
+- **Parse academic calendars:** Upload a PDF, extract text and tables, review candidate events and their evidence, edit the results, and commit selected events. Scanned PDFs can use local OCR; AI repair is used when extraction needs help. The parser keeps extraction details and reports why it did or did not create events.
+- **Upload and search documents:** Ingest PDFs into the local knowledge base, search their contents, and ask questions with document-based citations.
+- **Track deadlines:** Capture a deadline as a note, or review deadline suggestions extracted from email. Proposed deadlines are shown for review.
+- **Review actions before execution:** Suggested actions appear in an approval queue. Users can approve, edit, or reject them; supported actions execute only after approval.
+- **Sync email:** Read email through the configured IMAP source, or paste messages into the app. The app can identify deadline suggestions for review.
+- **Prepare Google Form answers:** Inspect a form and prepare evidence-backed suggested answers. Answers are saved for review; the app does not submit the form.
+- **Inspect model activity:** Successful raw model responses and errors are logged separately in `~/.campus_chief/logs/llm_outputs.jsonl` and `~/.campus_chief/logs/llm_errors.jsonl`. The Calendar Parser also displays these logs.
+- **Use the API or MCP server:** Core schedule, document, email, deadline, search, form, and approved-action workflows are available through the REST API. An MCP server exposes selected tools to MCP-compatible clients.
+
+## Web console
+
+The Streamlit console has these pages:
+
+| Page | What it is for |
+|---|---|
+| Dashboard | Daily classes, events, and deadlines |
+| Calendar Parser | Parse, inspect, edit, and commit calendar events |
+| Documents | Upload PDFs and manage indexed documents |
+| Knowledge Search | Search indexed document content |
+| Chat | Ask questions about campus records and documents |
+| Quick Note (verbal) | Turn a written or dictated note into a proposed deadline |
+| Approvals | Review, edit, approve, reject, and execute proposed actions |
+| Emails | Sync or paste email and review deadline suggestions |
+| Forms | Inspect a Google Form and prepare suggested answers |
+
+## Data and model setup
+
+SQLite stores application records. ChromaDB supports semantic document retrieval. By default, application data is stored under `~/.campus_chief/`; `DATA_DIR` can point it elsewhere. Groq is the default LLM provider in the example configuration, and other providers can be configured with environment variables. Model calls are made only for tasks that need them; straightforward extraction can finish without an LLM request.
+
+For Google-hosted email, configure IMAP and a Google App Password if the account and organization allow it. Google Forms support uses a Chrome session started with remote debugging enabled on `localhost:9222`.
+
+## Run locally
+
+Install the project and optional UI dependencies, configure `.env` using `.env.example`, then start the backend and console in separate terminals:
+
+```bash
+python -m pip install -e '.[ui]'
+cp .env.example .env
+uvicorn campus_chief.api.main:app --host 127.0.0.1 --port 8000
+```
+
+```bash
+streamlit run ui/app.py
+```
+
+The console opens at `http://localhost:8501`. For installation details, configuration, API routes, and troubleshooting, see [README.md](README.md).
+
+## Current limitations
+
+- Calendar rows need explicit dates to become dated events. Descriptions such as “Third Week of July” are not assigned an invented day.
+- Scanned calendar PDFs need Tesseract for local OCR; vision fallback requires a configured vision model.
+- Email sync depends on working IMAP access. Gmail OAuth is not implemented.
+- Form preparation requires a compatible Google Form and an already-running, signed-in Chrome debugging session. Forms are not submitted automatically.
+- The interface is a local test console built with Streamlit.

@@ -8,6 +8,7 @@ seed/
 *.db
 chroma_db/
 uploads/
+\~/.campus_chief/
 exports/
 llm_outputs*.jsonl*
 ASSUMPTIONS.md
