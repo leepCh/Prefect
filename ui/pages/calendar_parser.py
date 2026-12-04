@@ -1,16 +1,77 @@
 """Academic calendar parse, edit, commit, and event review page."""
 
+import html
+import json
 from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 import streamlit as st
 
+from campus_chief.calendar.validation import normalize_title, validate_event_candidate
 from ui import api
-from ui.pages.common import call, frame, raw_response
+from ui.common import call, frame, raw_response
 
 EVENT_TYPES = ["exam_window", "holiday", "timetable_override", "fest", "class", "other"]
 EDIT_FIELDS = ["selected", "title", "event_type", "start_date", "end_date", "start_time", "end_time", "all_day", "override_day_of_week", "confidence", "check", "evidence", "source_page"]
+STATUS_CLASSES = {"committed": "approved", "approved": "approved", "pending": "pending", "rejected": "rejected", "edited": "edited"}
+
+
+def _event_attributes(event: dict) -> dict:
+    """Read an event's attributes JSON without trusting its shape."""
+    value = event.get("attributes_json")
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+        except (TypeError, ValueError):
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+    return {}
+
+
+def _format_event_date(value: str | None) -> str:
+    """Format a stored timestamp as a short human date."""
+    if not value:
+        return "Not set"
+    try:
+        return datetime.fromisoformat(str(value)).strftime("%a %d %b %Y")
+    except ValueError:
+        return str(value)
+
+
+def _format_event_range(start_at: str | None, end_at: str | None) -> str:
+    """Show one date, or a range when start and end fall on different days."""
+    start_label = _format_event_date(start_at)
+    end_label = _format_event_date(end_at)
+    return start_label if start_label == end_label else f"{start_label} – {end_label}"
+
+
+def _ledger_html(events: list[dict]) -> str:
+    """Render committed events as an escaped, wrapping HTML ledger."""
+    rows = []
+    for event in events:
+        attributes = _event_attributes(event)
+        status = str(attributes.get("status") or "committed")
+        status_class = STATUS_CLASSES.get(status.casefold().replace(" ", "_"), "edited")
+        title = html.escape(str(event.get("title") or "Untitled"))
+        evidence = attributes.get("evidence")
+        evidence_text = html.escape(str(evidence)).replace("\n", "<br>") if evidence else "Not set"
+        debug = f"event_id={event.get('event_id')} source_doc_id={event.get('source_doc_id')}"
+        rows.append(
+            "<tr>"
+            f'<td class="date">{html.escape(_format_event_range(event.get("start_at"), event.get("end_at")))}</td>'
+            f'<td class="title" title="{html.escape(debug)}">{title}</td>'
+            f'<td><span class="cc-status cc-status--{status_class}">{html.escape(status.replace("_", " ").upper())}</span></td>'
+            f'<td><div class="cc-evidence">{evidence_text}</div></td>'
+            "</tr>"
+        )
+    return (
+        '<div class="cc-ledger-wrap"><table class="cc-ledger">'
+        "<thead><tr><th>Date</th><th>Title</th><th>Status</th><th>Evidence</th></tr></thead>"
+        f'<tbody>{"".join(rows)}</tbody></table></div>'
+    )
 
 
 def render() -> None:
@@ -122,6 +183,11 @@ def render() -> None:
                     draft[key] = value
                 draft["original_label"] = row.get("original_label")
                 if draft["title"] and draft["start_date"] and draft["end_date"]:
+                    draft["title"] = normalize_title(draft["title"])
+                    valid, reason = validate_event_candidate(draft)
+                    if not valid:
+                        st.warning(f"Skipped '{draft['title'] or 'untitled'}': {reason}")
+                        continue
                     drafts.append(draft)
             if drafts:
                 committed = call(raw, "commit", api.commit_calendar, st.session_state.get("calendar_doc_id", ""), drafts)
@@ -132,13 +198,22 @@ def render() -> None:
 
     st.subheader("Committed events")
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
-    default_end = date(today.year, 12, 31) if today.month <= 12 else today
-    start_date, end_date = st.date_input("Event range", value=(today, default_end), key="calendar_range")
+    default_end = date(today.year, 12, 31)
+    selected_range = st.date_input("Event range", value=(today, default_end), key="calendar_range")
+    if isinstance(selected_range, tuple):
+        start_date, end_date = selected_range if len(selected_range) == 2 else (selected_range[0], selected_range[0])
+    else:
+        start_date = end_date = selected_range
     start = datetime.combine(start_date, time.min, tzinfo=ZoneInfo("Asia/Kolkata")).isoformat(timespec="seconds")
     end = datetime.combine(end_date, time(23, 59, 59), tzinfo=ZoneInfo("Asia/Kolkata")).isoformat(timespec="seconds")
     events = call(raw, "events", api.calendar_events, start, end)
     if events is not None:
-        st.dataframe(frame(events), use_container_width=True, hide_index=True)
+        if events:
+            st.markdown(_ledger_html(events), unsafe_allow_html=True)
+        else:
+            st.info("No committed events in this range.")
+        with st.expander("Advanced: raw event data"):
+            st.json(events)
         doc_ids = sorted({item.get("source_doc_id") for item in events if item.get("source_doc_id")})
         for doc_id in doc_ids:
             if st.button(f"Delete source document {doc_id}", key=f"calendar_delete_{doc_id}"):

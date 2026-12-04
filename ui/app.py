@@ -1,9 +1,7 @@
-"""Streamlit entry point and sidebar navigation."""
+"""Streamlit entry point and explicit page navigation."""
 
 from __future__ import annotations
 
-import os
-import runpy
 import sys
 from pathlib import Path
 
@@ -15,26 +13,54 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from ui import api
+from ui.theme import apply_theme
 
 load_dotenv()
 
-PAGES = {
-    "Dashboard": "dashboard.py",
-    "Calendar Parser": "calendar_parser.py",
-    "Documents": "documents.py",
-    "Knowledge Search": "knowledge_search.py",
-    "Chat": "chat.py",
-    "Quick Note (verbal)": "quick_note.py",
-    "Approvals": "approvals.py",
-    "Emails": "emails.py",
-    "Forms": "forms.py",
-}
+PAGES = (
+    ("Dashboard", "dashboard.py", ":material/dashboard:"),
+    ("Approvals", "approvals.py", ":material/approval:"),
+    ("Calendar Parser", "calendar_parser.py", ":material/calendar_month:"),
+    ("Chat", "chat.py", ":material/chat:"),
+    ("Documents", "documents.py", ":material/description:"),
+    ("Emails", "emails.py", ":material/mail:"),
+    ("Forms", "forms.py", ":material/assignment:"),
+    ("Knowledge Search", "knowledge_search.py", ":material/search:"),
+    ("Quick Note", "quick_note.py", ":material/edit_note:"),
+    ("User Details", "user_details.py", ":material/person:"),
+)
 
 
-def sidebar() -> str:
-    """Render navigation, backend health, provider and demo status."""
+def _page(filename: str) -> Path:
+    """Return the absolute path for a page script."""
+    return Path(__file__).parent / "pages" / filename
+
+
+def build_navigation():
+    """Build the sidebar from explicit titles and icons, never filenames."""
+    pages = [
+        st.Page(str(_page(filename)), title=title, icon=icon, default=filename == "dashboard.py")
+        for title, filename, icon in PAGES
+    ]
+    return st.navigation(pages)
+
+
+def sidebar_status() -> None:
+    """Render backend health, provider and demo status beside navigation."""
     st.sidebar.title("Campus Chief")
-    page = st.sidebar.radio("Go to", list(PAGES))
+    try:
+        profile = api.student_profile()
+        st.session_state["_student_profile"] = profile
+        if profile.get("exists") and profile.get("full_name"):
+            st.sidebar.markdown(f"**Hi, {profile['full_name']}**")
+            extras = [str(profile.get("roll_number") or "").strip(), str(profile.get("branch") or "").strip()]
+            summary = " · ".join(value for value in extras if value)
+            if summary:
+                st.sidebar.caption(summary)
+        else:
+            st.sidebar.info("Add your details in User Details to personalize Campus Chief.")
+    except Exception:
+        st.session_state.pop("_student_profile", None)
     try:
         health = api.health()
         st.sidebar.success("Backend online")
@@ -51,15 +77,15 @@ def sidebar() -> str:
         st.sidebar.success("DEMO_MODE enabled")
     else:
         st.sidebar.caption("DEMO_MODE disabled")
-    return page
 
 
 def main() -> None:
     """Run the selected page without failing when the API is unavailable."""
-    st.set_page_config(page_title="Campus Chief test console", layout="wide")
-    page = sidebar()
-    target = Path(__file__).parent / "pages" / PAGES[page]
-    runpy.run_path(str(target), run_name="__main__")
+    st.set_page_config(page_title="Campus Chief", layout="wide")
+    apply_theme()
+    page = build_navigation()
+    sidebar_status()
+    page.run()
 
 
 if __name__ == "__main__":

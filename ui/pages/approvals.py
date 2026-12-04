@@ -6,7 +6,7 @@ from pathlib import Path
 import streamlit as st
 
 from ui import api
-from ui.pages.common import call, raw_response
+from ui.common import call, raw_response
 
 
 def render() -> None:

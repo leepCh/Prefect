@@ -9,6 +9,7 @@ from campus_chief.config import settings
 from campus_chief.timeutil import IST, iso_timestamp
 from db.db import get_connection
 from .schemas import CalendarEventDraft
+from .validation import normalize_title, validate_event_candidate
 
 
 def _timestamps(draft: CalendarEventDraft) -> tuple[str, str]:
@@ -25,6 +26,10 @@ def commit_drafts(doc_id: str, drafts: list[CalendarEventDraft], db_path: str | 
     inserted = 0
     try:
         for draft in drafts:
+            valid, _reason = validate_event_candidate(draft.model_dump())
+            if not valid:
+                continue
+            draft = draft.model_copy(update={"title": normalize_title(draft.title)})
             start_at, end_at = _timestamps(draft)
             if end_at < start_at:
                 continue

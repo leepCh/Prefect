@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from campus_chief.calendar.schemas import CalendarEventDraft
 from campus_chief.calendar.repository import commit_drafts, list_events
+from campus_chief.calendar.validation import normalize_title, validate_event_candidate
 from campus_chief.config import settings
 from campus_chief.doc_pipeline import parse_document
 from campus_chief.llm.registry import get_llm
@@ -78,6 +79,11 @@ async def parse_calendar(
         year_bounds = (date(first, 7, 1), date(second, 7, 31))
     accepted = []
     for draft in drafts:
+        valid, reason = validate_event_candidate(draft.model_dump())
+        if not valid:
+            warnings.append(f"Dropped candidate '{draft.title}': {reason}")
+            continue
+        draft = draft.model_copy(update={"title": normalize_title(draft.title)})
         try:
             start_day, end_day = date.fromisoformat(draft.start_date), date.fromisoformat(draft.end_date)
         except ValueError as exc:

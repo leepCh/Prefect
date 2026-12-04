@@ -1,0 +1,229 @@
+/* ui/theme.css  Forest Ledger
+   Rules: accents (amber, sage, success, danger) are fills/bars/borders;
+   text uses --ink, --ink-soft, --sage, --danger. State is never color-only. */
+
+/* ---------- fonts (self-hosted; see note below) ---------- */
+@font-face { font-family: "Tiny5"; src: url("app/static/fonts/Tiny5-Regular.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "IBM Plex Sans"; font-weight: 400; src: url("app/static/fonts/IBMPlexSans-Regular.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "IBM Plex Sans"; font-weight: 600; src: url("app/static/fonts/IBMPlexSans-SemiBold.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "DM Mono"; font-weight: 400; src: url("app/static/fonts/DMMono-Regular.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "DM Mono"; font-weight: 500; src: url("app/static/fonts/DMMono-Medium.woff2") format("woff2"); font-display: swap; }
+
+/* ---------- tokens ---------- */
+:root {
+  --bg: #16201B;
+  --surface: #1E2B25;
+  --surface-alt: #263830;
+  --rule: #3A4F44;
+
+  --ink: #EDE6D3;
+  --ink-soft: #A9B5A6;
+
+  --amber: #E8A33D;
+  --sage: #6FB5A8;
+  --success: #8DB580;
+  --danger: #E07A6F;
+  --on-amber: #16201B;
+
+  --border-color: #C9D1BC;
+  --border: 2px solid var(--border-color);
+  --border-thin: 1px solid var(--rule);
+  --shadow: 4px 4px 0 #3F5A4C;
+  --shadow-pressed: 2px 2px 0 #3F5A4C;
+  --radius: 0;
+
+  --font-display: "Tiny5", "Courier New", monospace;
+  --font-body: "IBM Plex Sans", Inter, sans-serif;
+  --font-mono: "DM Mono", "IBM Plex Mono", monospace;
+}
+
+/* ---------- global ---------- */
+.stApp { background: var(--bg); color: var(--ink); font-family: var(--font-body); }
+h1, h2, h3 { font-family: var(--font-display); color: var(--ink); letter-spacing: 0.5px; font-weight: 400; }
+p, li, label, .stMarkdown { font-family: var(--font-body); }
+[data-testid="stCaptionContainer"], .stCaption { color: var(--ink-soft); }
+a { color: var(--sage); }
+
+/* hide chrome, keep sidebar toggle */
+#MainMenu, footer, [data-testid="stDeployButton"] { display: none !important; }
+
+/* ---------- sidebar ---------- */
+[data-testid="stSidebar"] {
+  background: var(--surface);
+  border-right: var(--border);
+}
+[data-testid="stSidebar"] a { font-family: var(--font-body); color: var(--ink); border-radius: 0; }
+[data-testid="stSidebar"] a[aria-current="page"] {
+  background: var(--surface-alt);
+  border-left: 4px solid var(--amber);
+  font-weight: 600;
+}
+
+/* ================================================================
+   STREAMLIT-INTERNAL SELECTORS (fragile: keep in this block only.
+   If a Streamlit upgrade breaks these, fix here and nowhere else.)
+   ================================================================ */
+
+/* buttons */
+[data-testid="stBaseButton-secondary"],
+[data-testid="stBaseButton-primary"],
+.stButton > button, .stFormSubmitButton > button, .stDownloadButton > button {
+  border: var(--border) !important;
+  border-radius: var(--radius) !important;
+  box-shadow: var(--shadow);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  background: var(--surface);
+  color: var(--ink);
+  transition: none;
+}
+[data-testid="stBaseButton-primary"], [data-testid="stBaseButton-primaryFormSubmit"] { background: var(--amber) !important; color: var(--on-amber) !important; border-color: var(--on-amber) !important; }
+[data-testid="stBaseButton-primary"] p, [data-testid="stBaseButton-primaryFormSubmit"] p { color: var(--on-amber) !important; }
+.stButton > button:hover, .stFormSubmitButton > button:hover { filter: brightness(1.08); }
+.stButton > button:active, .stFormSubmitButton > button:active { transform: translate(2px, 2px); box-shadow: var(--shadow-pressed); }
+/* disabled: still readable */
+button:disabled, button[disabled] {
+  background: var(--surface-alt) !important; color: var(--ink-soft) !important;
+  border-color: var(--rule) !important; box-shadow: none !important; opacity: 1 !important; cursor: not-allowed;
+}
+
+/* labels and app chrome */
+[data-testid="stHeader"] { background: var(--bg) !important; }
+[data-testid="stWidgetLabel"] p, [data-testid="stWidgetLabel"] span { color: var(--ink) !important; }
+[data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3,
+[data-testid="stSidebar"] a, [data-testid="stSidebar"] a span, [data-testid="stSidebar"] a p,
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p { color: var(--ink) !important; }
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] p { color: var(--ink-soft) !important; }
+[data-testid="stAlert"], [data-testid="stAlertContainer"] {
+  background: var(--surface) !important;
+  border: var(--border-thin) !important;
+  border-radius: var(--radius) !important;
+  color: var(--ink) !important;
+}
+[data-testid="stAlert"] p, [data-testid="stAlertContainer"] p,
+[data-testid="stAlertContentSuccess"], [data-testid="stAlertContentInfo"],
+[data-testid="stAlertContentWarning"], [data-testid="stAlertContentError"] {
+  color: var(--ink) !important;
+}
+[data-testid="stAppDeployButton"], [data-testid="stDeployButton"] { display: none !important; }
+
+/* inputs */
+[data-baseweb="input"], [data-baseweb="textarea"], [data-baseweb="select"] > div, [data-testid="stDateInput"] > div > div,
+[data-testid="stTextInputRootElement"], [data-testid="stTextAreaRootElement"], [data-testid="stNumberInputRootElement"],
+[data-testid="stDateInputField"], [data-testid="stSelectbox"] > div, [data-testid="stMultiSelect"] > div,
+[data-testid="stTimeInputTimeDisplay"] {
+  background: var(--surface) !important;
+  border: var(--border) !important;
+  border-radius: var(--radius) !important;
+}
+input, textarea, [data-testid="stTextInputField"], [data-testid="stTextAreaField"],
+[data-testid="stDateInputField"] input, [data-testid="stDateInputField"] span,
+[data-testid="stTimeInputTimeDisplay"] span {
+  color: var(--ink) !important; font-family: var(--font-body);
+  background: transparent !important;
+}
+[data-baseweb="input"]:focus-within, [data-baseweb="textarea"]:focus-within,
+[data-testid="stTextInputRootElement"]:focus-within, [data-testid="stTextAreaRootElement"]:focus-within {
+  outline: 2px solid var(--amber); outline-offset: 2px;
+}
+
+/* file uploader */
+[data-testid="stFileUploaderDropzone"] {
+  border: 2px dashed var(--border-color) !important;
+  border-radius: var(--radius) !important;
+  background: var(--surface);
+}
+[data-testid="stFileUploaderDropzoneInstructions"],
+[data-testid="stFileUploaderDropzoneInstructions"] span,
+[data-testid="stFileUploaderDropzoneInstructions"] small {
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--ink-soft) !important;
+}
+
+/* bordered containers (st.container(border=True)) */
+[data-testid="stVerticalBlockBorderWrapper"]:has(> div > [data-testid="stVerticalBlock"]) { border-radius: var(--radius); }
+
+/* expanders */
+[data-testid="stExpander"] details { border: var(--border-thin); border-radius: var(--radius); background: var(--surface); }
+[data-testid="stExpander"] summary { font-family: var(--font-mono); text-transform: uppercase; font-size: 12px; letter-spacing: 1.2px; }
+
+/* forms */
+[data-testid="stForm"] { border: var(--border-thin); border-radius: var(--radius); background: var(--surface); padding: 16px; }
+
+/* keyed cards: st.container(key="card_<id>") -> .st-key-card_<id> */
+[class*="st-key-card_"] {
+  background: var(--surface);
+  border: var(--border);
+  box-shadow: var(--shadow);
+  padding: 16px;
+  margin-bottom: 16px;
+}
+[class*="st-key-card_"].st-key-card_flat, [class*="st-key-flat_"] { box-shadow: none; border: var(--border-thin); }
+
+/* ================================================================
+   END STREAMLIT-INTERNAL SELECTORS
+   ================================================================ */
+
+/* ---------- primitives (our own HTML via st.markdown) ---------- */
+.cc-label {
+  font: 500 12px/1 var(--font-mono);
+  text-transform: uppercase; letter-spacing: 1.2px; color: var(--ink-soft);
+}
+.cc-section { font: 500 12px/1 var(--font-mono); text-transform: uppercase; letter-spacing: 1.2px;
+  color: var(--ink-soft); border-bottom: var(--border-thin); padding: 0 0 8px; margin: 24px 0 12px; }
+
+.cc-card { background: var(--surface); border: var(--border); padding: 16px; }
+.cc-card--lift { box-shadow: var(--shadow); }
+.cc-card--flat { border: var(--border-thin); }
+
+.cc-bar { border-left: 4px solid var(--bar, var(--sage)); padding-left: 12px; }
+.cc-bar--amber { --bar: var(--amber); }
+.cc-bar--sage { --bar: var(--sage); }
+.cc-bar--success { --bar: var(--success); }
+.cc-bar--danger { --bar: var(--danger); }
+
+.cc-header-strip { font: 400 14px/1 var(--font-display); text-transform: uppercase; letter-spacing: 1px;
+  background: var(--surface-alt); border-bottom: var(--border); margin: -16px -16px 16px; padding: 10px 16px; }
+
+/* status labels: always text, color is secondary */
+.cc-status { display: inline-block; font: 500 12px/1 var(--font-mono); text-transform: uppercase;
+  letter-spacing: 1.2px; border: 1px solid currentColor; padding: 4px 8px; white-space: nowrap; }
+.cc-status--approved { color: var(--success); }
+.cc-status--rejected { color: var(--danger); }
+.cc-status--pending { color: var(--amber); }
+.cc-status--edited { color: var(--sage); }
+.cc-rejected-title { text-decoration: line-through; color: var(--ink-soft); }
+
+/* review view: label/value field list */
+.cc-fields { display: grid; grid-template-columns: 160px 1fr; gap: 8px 16px; margin: 0; }
+.cc-fields dt { font: 500 12px/1.6 var(--font-mono); text-transform: uppercase; letter-spacing: 1.2px; color: var(--ink-soft); }
+.cc-fields dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+.cc-fields dd.cc-empty { color: var(--ink-soft); font-style: italic; }
+
+/* evidence readout */
+.cc-evidence { font: 400 13px/1.5 var(--font-mono); background: var(--surface-alt);
+  border-left: 2px solid var(--sage); padding: 10px 12px; color: var(--ink); overflow-wrap: anywhere; }
+
+/* changes summary (old -> new) */
+.cc-diff { font: 400 13px/1.5 var(--font-mono); }
+.cc-diff .old { color: var(--ink-soft); text-decoration: line-through; }
+.cc-diff .new { color: var(--ink); border-bottom: 2px solid var(--amber); }
+
+/* ledger table */
+.cc-ledger-wrap { overflow-x: auto; border: var(--border); }
+.cc-ledger { width: 100%; border-collapse: collapse; font-family: var(--font-body); }
+.cc-ledger th { background: var(--surface-alt); border-bottom: var(--border); text-align: left;
+  font: 500 12px/1 var(--font-mono); text-transform: uppercase; letter-spacing: 1.2px;
+  color: var(--ink-soft); padding: 12px; white-space: nowrap; }
+.cc-ledger td { padding: 12px; border-bottom: var(--border-thin); vertical-align: top; overflow-wrap: anywhere; }
+.cc-ledger tbody tr:nth-child(even) { background: rgba(255, 255, 255, 0.025); }
+.cc-ledger tr:last-child td { border-bottom: 0; }
+.cc-ledger td.date { font-family: var(--font-mono); font-size: 13px; white-space: nowrap; }
+.cc-ledger tr.rejected td { color: var(--ink-soft); }
+.cc-ledger tr.rejected td:first-child { border-left: 4px solid var(--danger); }
+
+@media (max-width: 640px) { .cc-fields { grid-template-columns: 1fr; } }
