@@ -12,6 +12,7 @@ from campus_chief.llm.audit import log_paths, recent_records
 from campus_chief.config import settings
 from campus_chief.api.routers.calendar import router as calendar_router
 from campus_chief.api.routers.knowledge import router as knowledge_router
+from campus_chief.api.routers.timetable import router as timetable_router
 
 async def require_optional_token(request: Request) -> None:
     """Check the optional bearer token on local API requests."""
@@ -36,6 +37,7 @@ async def rate_limit_response(request: Request, exc: LLMRateLimitError) -> JSONR
 
 app.include_router(calendar_router)
 app.include_router(knowledge_router)
+app.include_router(timetable_router)
 from campus_chief.api.routers.operations import router as operations_router
 app.include_router(operations_router)
 app.add_middleware(

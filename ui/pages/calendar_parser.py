@@ -13,7 +13,7 @@ from ui import api
 from ui.common import call, frame, raw_response
 
 EVENT_TYPES = ["exam_window", "holiday", "timetable_override", "fest", "class", "other"]
-EDIT_FIELDS = ["selected", "title", "event_type", "start_date", "end_date", "start_time", "end_time", "all_day", "override_day_of_week", "confidence", "check", "evidence", "source_page"]
+EDIT_FIELDS = ["selected", "title", "event_type", "start_date", "end_date", "start_time", "end_time", "all_day", "override_day_of_week", "confidence", "status", "conflict_with", "check", "evidence", "source_page"]
 STATUS_CLASSES = {"committed": "approved", "approved": "approved", "pending": "pending", "rejected": "rejected", "edited": "edited"}
 
 
@@ -46,6 +46,16 @@ def _format_event_range(start_at: str | None, end_at: str | None) -> str:
     start_label = _format_event_date(start_at)
     end_label = _format_event_date(end_at)
     return start_label if start_label == end_label else f"{start_label} – {end_label}"
+
+
+def _conflict_text(detail: dict | None) -> str:
+    """Format a conflict detail for one review row."""
+    if not detail:
+        return ""
+    return (
+        f"Existing: {detail.get('existing_date')} "
+        f"({detail.get('existing_source_file')})"
+    )
 
 
 def _ledger_html(events: list[dict]) -> str:
@@ -92,7 +102,13 @@ def render() -> None:
             st.session_state["calendar_doc_id"] = parsed["doc_id"]
             rows = []
             for draft in parsed.get("drafts", []):
-                rows.append({**draft, "selected": True, "check": "⚠️" if draft.get("confidence", 1) < 0.6 else ""})
+                rows.append({
+                    **draft,
+                    "selected": True,
+                    "status": draft.get("match_status") or "NEW",
+                    "conflict_with": _conflict_text(draft.get("conflict_with")),
+                    "check": "⚠️" if draft.get("confidence", 1) < 0.6 else "",
+                })
             st.session_state["calendar_drafts"] = rows
             st.session_state["calendar_parse_raw"] = parsed
     parsed = st.session_state.get("calendar_parse_raw")
@@ -103,6 +119,15 @@ def render() -> None:
             st.warning("No event candidates were produced. Open the extraction details below to see what text/table data was read and whether AI repair ran.")
         for warning in parsed.get("warnings", []):
             st.warning(warning)
+        statuses = parsed.get("candidate_statuses") or []
+        conflicts = [item.get("detail") for item in statuses if item.get("status") == "CONFLICT" and item.get("detail")]
+        duplicates = sum(1 for item in statuses if item.get("status") == "DUPLICATE")
+        new_count = sum(1 for item in statuses if item.get("status") == "NEW")
+        if statuses:
+            st.caption(f"New: {new_count} · Duplicates: {duplicates} · Conflicts: {len(conflicts)}")
+        if conflicts:
+            st.error("Conflicts must be resolved before this calendar can be committed. The commit button is disabled.")
+            st.dataframe(frame(conflicts), use_container_width=True, hide_index=True)
 
         debug = parsed.get("debug") or {}
         with st.expander("Why did parsing do this? · extraction details", expanded=True):
@@ -164,12 +189,15 @@ def render() -> None:
                 "event_type": st.column_config.SelectboxColumn("Event type", options=EVENT_TYPES, required=True),
                 "all_day": st.column_config.CheckboxColumn("All day"),
                 "check": st.column_config.TextColumn("Check", disabled=True),
+                "status": st.column_config.TextColumn("Status", disabled=True),
+                "conflict_with": st.column_config.TextColumn("Conflicting existing event", disabled=True),
                 "confidence": st.column_config.NumberColumn("Confidence", min_value=0.0, max_value=1.0, format="%.2f"),
             },
             key="calendar_editor",
         )
         st.session_state["calendar_drafts"] = editor.to_dict(orient="records")
-        if st.button("Commit selected"):
+        has_conflicts = any(str(row.get("status") or "").upper() == "CONFLICT" for row in editor.to_dict(orient="records"))
+        if st.button("Commit selected", disabled=has_conflicts):
             selected = editor[editor["selected"].fillna(False)]
             drafts = []
             for row in selected.to_dict(orient="records"):
@@ -216,8 +244,8 @@ def render() -> None:
             st.json(events)
         doc_ids = sorted({item.get("source_doc_id") for item in events if item.get("source_doc_id")})
         for doc_id in doc_ids:
-            if st.button(f"Delete source document {doc_id}", key=f"calendar_delete_{doc_id}"):
-                call(raw, f"delete_{doc_id}", api.delete_document, doc_id)
+            if st.button(f"Delete committed calendar upload {doc_id} (replace path)", key=f"calendar_delete_{doc_id}"):
+                call(raw, f"delete_{doc_id}", api.delete_calendar_upload, doc_id)
     raw.pop("llm_logs", None)
     raw_response(raw)
 

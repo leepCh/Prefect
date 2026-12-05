@@ -69,15 +69,25 @@ def load_demo_seed() -> dict[str, int]:
             (doc_id, "Demo timetable override", "timetable_override", start_at, end_at, json.dumps({"override_day_of_week":"Thursday","all_day":True,"evidence":"Developer console demo seed"})),
         )
         timetable = [
-            ("Thursday", "DAA", "09:00", "10:00", "A-101"),
-            ("Thursday", "Operating Systems", "10:15", "11:15", "B-204"),
-            ("Monday", "Database Systems", "11:30", "12:30", "C-302"),
+            (3, "DAA", "09:00", "10:00", "A-101"),
+            (3, "Operating Systems", "10:15", "11:15", "B-204"),
+            (0, "Database Systems", "11:30", "12:30", "C-302"),
         ]
+        active = connection.execute("SELECT id FROM timetable WHERE status='active' LIMIT 1").fetchone()
+        if active is None:
+            cursor = connection.execute(
+                "INSERT INTO timetable(name,file_sha256,status) VALUES(?,?, 'active')",
+                ("Demo timetable", hashlib.sha256(b"campus-chief-demo-timetable-v1").hexdigest()),
+            )
+            timetable_id = int(cursor.lastrowid)
+        else:
+            timetable_id = int(active["id"])
         added_classes = 0
         for weekday, code, start, end, room in timetable:
             cursor = connection.execute(
-                "INSERT INTO timetable(weekday,course_code,start_time,end_time,room) SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM timetable WHERE weekday=? AND course_code=? AND start_time=? AND end_time=? AND room=?)",
-                (weekday, code, start, end, room, weekday, code, start, end, room),
+                "INSERT INTO timetable_slots(timetable_id,weekday,course_code,start_time,end_time,room,slot_type) "
+                "SELECT ?,?,?,?,?,?, 'lecture' WHERE NOT EXISTS (SELECT 1 FROM timetable_slots WHERE timetable_id=? AND weekday=? AND course_code=? AND start_time=? AND end_time=? AND room=?)",
+                (timetable_id, weekday, code, start, end, room, timetable_id, weekday, code, start, end, room),
             )
             added_classes += cursor.rowcount
         connection.executemany(

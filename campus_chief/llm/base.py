@@ -73,7 +73,6 @@ class LLMProvider(ABC):
         """Generate JSON and validate it, retrying malformed model output twice."""
         if images and not self.supports_vision:
             raise ValueError(f"Provider {self.name} does not support vision input")
-        started = time.perf_counter()
         prompt = user
         last_error: Exception | None = None
         for attempt in range(3):
@@ -88,20 +87,22 @@ class LLMProvider(ABC):
                 return schema.model_validate_json(payload)
             except (ValidationError, json.JSONDecodeError, ValueError) as exc:
                 last_error = exc
+                final_attempt = attempt == 2
+                failure = LLMOutputError(f"Could not produce valid {schema.__name__} JSON: {exc}") if final_attempt else exc
+                record_output(
+                    provider=self.name,
+                    model=getattr(self, "model", None),
+                    operation="structured_validation" if final_attempt else "structured_validation_retry",
+                    schema=schema.__name__,
+                    duration_ms=0,
+                    error=failure,
+                )
                 if attempt < 2:
                     prompt += (
                         "\nYour previous output was invalid because "
                         f"{exc}; return only valid JSON matching the schema."
                     )
         failure = LLMOutputError(f"Could not produce valid {schema.__name__} JSON: {last_error}")
-        record_output(
-            provider=self.name,
-            model=getattr(self, "model", None),
-            operation="structured_validation",
-            schema=schema.__name__,
-            duration_ms=(time.perf_counter() - started) * 1000,
-            error=failure,
-        )
         raise failure from last_error
 
 

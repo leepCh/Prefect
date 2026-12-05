@@ -74,6 +74,7 @@ def test_invalid_then_repaired_json():
     fake = FakeProvider(['{"name":"x","count":"bad"}', '{"name":"x","count":2}'])
     assert fake.generate_structured("s", "u", Item).count == 2
     assert "previous output was invalid" in fake.calls[1]["user"]
+    assert recent_records(errors=True)[-1]["operation"] == "structured_validation_retry"
 
 
 def test_repeated_invalid_json_fails():

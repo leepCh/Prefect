@@ -49,7 +49,7 @@ Google App Passwords are 16-digit passcodes and require 2-Step Verification. Goo
 
 Use `DEMO_MODE=1` instead to select the included seed emails and reveal the dashboard's seed-data button. With demo mode off and valid IMAP credentials, email sync uses IMAP; without IMAP settings it uses messages saved through the Paste Email tab.
 
-For Google Forms, start Chrome yourself with remote debugging enabled on `localhost:9222`, sign in there, and keep it running. The backend connects to that Chrome instance with Playwright over CDP. It never submits a form.
+For Google Forms, start Brave or another Chromium-based browser with remote debugging enabled, sign into Google in that browser, and keep it running. On Linux with Brave installed, run `brave-browser --remote-debugging-port=9222 --user-data-dir="$HOME/.campus-chief-form-brave"`. Check that `curl http://127.0.0.1:9222/json/version` returns JSON, then use **Distill** in the Forms page. The backend connects with Playwright over CDP at `BROWSER_CDP_URL` (default `http://127.0.0.1:9222`). Firefox does not support this CDP connection; use Brave or another Chromium-based browser. Campus Chief opens the form prefilled but does not submit it.
 
 ## Run
 
@@ -72,6 +72,12 @@ python -m campus_chief.mcp_server
 | POST | `/calendar/parse` | Multipart calendar PDF parse; `academic_year_hint`, `mode`, and `commit` are optional fields |
 | POST | `/calendar/commit` | Commit edited calendar drafts as JSON `{ "doc_id": "...", "drafts": [...] }` |
 | GET | `/calendar/events?start=...&end=...` | Events overlapping the timestamp range |
+| DELETE | `/calendar/uploads/{doc_id}` | Delete a calendar upload and its committed events before trying a replacement |
+| POST | `/timetable/parse` | Multipart class-timetable parse; rejected with `409` before extraction when a timetable is active or the file was uploaded before |
+| POST | `/timetable/commit` | Commit reviewed slots as JSON `{ "timetable_id": "...", "slots": [...], "effective_start": "...", "effective_end": "..." }` |
+| GET | `/timetable` | The single active timetable and its slots |
+| GET | `/timetable/week` | Active slots grouped into a weekly grid |
+| DELETE | `/timetable/{id}` | Delete a timetable and its slots |
 | DELETE | `/documents/{doc_id}` | Remove SQLite and Chroma records |
 | POST | `/documents/ingest` | Multipart PDF ingestion with `doc_type` and optional `course_code` |
 | GET | `/documents` | List registered documents |
@@ -92,10 +98,17 @@ python -m campus_chief.mcp_server
 | GET | `/forms/distill?url=...` | Inspect a Google Form in attached Chrome |
 | POST | `/forms/prepare` | Queue evidence-backed suggested answers for review |
 | POST | `/forms/answers` | Add user answers to a pending form approval |
+| GET/PUT | `/profile` | Read or save the local student profile used as form evidence |
 
-Calendar timestamps and other application timestamps use the Asia/Kolkata `+05:30` offset. The MCP server exposes schedule, deadline proposal/capture, knowledge search, email sync, form distillation, and approved action execution. Approval and rejection are available only through REST.
+Calendar timestamps and other application timestamps use the Asia/Kolkata `+05:30` offset. The MCP server exposes schedule, deadline proposal/capture, knowledge search, email sync, form distillation, approved action execution, and a read-only `get_timetable` tool. Approval and rejection are available only through REST.
 
-The Calendar page has one **Parse calendar** action. It reads selectable text and tables first, uses OCR/vision for scans, and displays the extracted text, table cells, event drafts, and separate successful-response and error logs in the expanded extraction-details panel. Exact dates are required; relative descriptions such as “Third Week of July” are shown with an explanation and are not converted into invented dates.
+Upload guards are deterministic and run before any LLM extraction. Duplicate file uploads return HTTP `409` with `reason: "duplicate_file"`; a second timetable returns `reason: "timetable_exists"`; calendar date/title conflicts return `reason: "calendar_conflict"`; and an all-duplicate calendar commit returns `reason: "calendar_duplicate"`. Every rejection uses `{ "status": "rejected", "reason": "...", "message": "...", "details": {...} }`.
+
+The **User Details** page stores a shared, editable profile: required name, roll number, college email, branch, and current semester, plus optional contact and application facts. Campus Chief uses these details across the app, including the sidebar greeting, dashboard, direct answers to personal chat questions, and form preparation. Google Form controls stay locked until the required profile fields are complete. When answering missing form fields, matching answers can be saved back to User Details for later reuse. Profile facts are sent to the configured LLM when the user clicks **Prepare**. File uploads and grid questions must still be completed in Google Forms.
+
+The Calendar page has one **Parse calendar** action. It reads selectable text and tables first, uses OCR/vision for scans, and displays the extracted text, table cells, event drafts, and separate successful-response and error logs in the expanded extraction-details panel. Exact dates are required; relative descriptions such as “Third Week of July” are shown with an explanation and are not converted into invented dates. Before extraction, an exact re-upload of an already committed calendar is rejected. After parsing, each candidate is marked `NEW`, `DUPLICATE`, or `CONFLICT`: duplicates are skipped, and a commit containing any conflict is rejected atomically so no partial calendar is written. To replace a wrong calendar upload, delete that upload first and parse the replacement.
+
+The **Timetable** page uploads a class timetable, shows parsed weekday/time slots for review and editing, and commits one active timetable. Commit returns non-blocking warnings when a slot falls on a committed holiday or no-class day. A second timetable cannot be uploaded while one is active; delete the current timetable first. The dashboard reads classes from the active timetable, suppresses them on holidays and no-class calendar days, flags exam dates, and falls back to the legacy timetable only when no new active timetable exists. Chat answers class, lab, and weekday questions from the active timetable only. The commit is atomic, so concurrent attempts leave exactly one active timetable.
 
 PDF extraction uses one shared inspect → route → deterministic extract → validate/repair pipeline. It preserves raw extraction JSON under `DATA_DIR/document_extractions/`, and stores the normalized fields and warnings with each indexed document. Text layers and tables are extracted locally first; the LLM is used only to classify routing or repair a low-confidence result. Scanned PDFs use local Tesseract when installed (`sudo apt install tesseract-ocr` on Debian/Ubuntu). Vision extraction is reserved for explicit vision/automatic fallback and is blocked for PDFs with a text layer. Image and DOCX inspection/extraction are supported by the same pipeline; upload screens currently accept PDFs.
 

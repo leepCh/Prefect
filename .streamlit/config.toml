@@ -1,0 +1,39 @@
+[server]
+enableStaticServing = true
+
+[theme]
+base = "dark"
+baseRadius = "none"
+buttonRadius = "none"
+primaryColor = "#E8A33D"
+backgroundColor = "#16201B"
+secondaryBackgroundColor = "#1E2B25"
+textColor = "#EDE6D3"
+font = "IBM Plex Sans"
+headingFont = "Tiny5"
+codeFont = "DM Mono"
+
+[[theme.fontFaces]]
+family = "Tiny5"
+url = "app/static/fonts/Tiny5-Regular.ttf"
+weight = "400"
+
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/fonts/IBMPlexSans-Regular.ttf"
+weight = "400"
+
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/fonts/IBMPlexSans-SemiBold.ttf"
+weight = "600"
+
+[[theme.fontFaces]]
+family = "DM Mono"
+url = "app/static/fonts/DMMono-Regular.ttf"
+weight = "400"
+
+[[theme.fontFaces]]
+family = "DM Mono"
+url = "app/static/fonts/DMMono-Medium.ttf"
+weight = "500"

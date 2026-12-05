@@ -21,6 +21,7 @@ PAGES = (
     ("Dashboard", "dashboard.py", ":material/dashboard:"),
     ("Approvals", "approvals.py", ":material/approval:"),
     ("Calendar Parser", "calendar_parser.py", ":material/calendar_month:"),
+    ("Timetable", "timetable.py", ":material/schedule:"),
     ("Chat", "chat.py", ":material/chat:"),
     ("Documents", "documents.py", ":material/description:"),
     ("Emails", "emails.py", ":material/mail:"),

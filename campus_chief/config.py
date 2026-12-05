@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     data_dir: Path = Path("~/.campus_chief/").expanduser()
     llm_output_log: Path | None = None
     llm_error_log: Path | None = None
+    browser_cdp_url: str = "http://127.0.0.1:9222"
     api_token: str | None = None
     llm_provider: str = "groq"
     llm_fallbacks: str = ""

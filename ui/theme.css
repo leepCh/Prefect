@@ -109,6 +109,32 @@ button:disabled, button[disabled] {
 }
 [data-testid="stAppDeployButton"], [data-testid="stDeployButton"] { display: none !important; }
 
+/* chat */
+[data-testid="stChatMessage"] {
+  background: var(--surface) !important;
+  border: var(--border-thin) !important;
+  border-radius: var(--radius) !important;
+}
+[data-testid="stChatMessageContent"], [data-testid="stChatMessageContent"] p,
+[data-testid="stChatMessageContent"] li { color: var(--ink) !important; }
+[data-testid="stChatMessageContent"] [data-testid="stCaptionContainer"] p { color: var(--ink-soft) !important; }
+[data-testid="stChatInput"] > div { background: var(--surface) !important; border: var(--border) !important; }
+[data-testid="stChatInputTextArea"] { color: var(--ink) !important; }
+[data-testid="stChatInputTextArea"]::placeholder { color: var(--ink-soft) !important; opacity: 1 !important; }
+
+/* selectboxes: Streamlit 1.67 uses react-aria instead of baseweb */
+[data-testid="stSelectbox"] [role="group"] {
+  background: var(--surface) !important;
+  color: var(--ink) !important;
+  border: var(--border) !important;
+  border-radius: var(--radius) !important;
+}
+[data-testid="stSelectboxVirtualDropdown"] {
+  background: var(--surface) !important;
+  color: var(--ink) !important;
+}
+[data-testid="stSelectboxVirtualDropdown"] [role="option"] { color: var(--ink) !important; }
+
 /* inputs */
 [data-baseweb="input"], [data-baseweb="textarea"], [data-baseweb="select"] > div, [data-testid="stDateInput"] > div > div,
 [data-testid="stTextInputRootElement"], [data-testid="stTextAreaRootElement"], [data-testid="stNumberInputRootElement"],

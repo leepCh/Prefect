@@ -4,8 +4,14 @@ import json
 from campus_chief.config import settings
 from campus_chief.llm.fake import FakeProvider
 from campus_chief.services.email_sources import RawEmail, SeedEmailSource
-from campus_chief.services.emails import sync_emails
+from campus_chief.services.emails import _source, sync_emails
 from db.db import init_connection
+
+
+def test_demo_mode_setting_selects_seed_source(monkeypatch):
+    monkeypatch.setattr(settings, "demo_mode", True)
+    monkeypatch.delenv("DEMO_MODE", raising=False)
+    assert isinstance(_source(), SeedEmailSource)
 
 
 def test_seed_noise_gate_cache_and_deadline_approval(tmp_path, monkeypatch):
@@ -34,6 +40,36 @@ def test_seed_noise_gate_cache_and_deadline_approval(tmp_path, monkeypatch):
         assert connection.execute("SELECT count(*) FROM deadlines").fetchone()[0] == 1
         assert connection.execute("SELECT count(*) FROM approval_queue").fetchone()[0] == 1
         assert connection.execute("SELECT count(*) FROM email_classifications").fetchone()[0] == 1
+    finally:
+        connection.close()
+
+
+def test_fee_email_is_only_a_manual_reminder_not_an_action(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path / "data")
+    settings.data_dir.mkdir()
+    init_connection(settings.db_path).close()
+    message = RawEmail("fee-message", "Mess & Hostel Fees Payment Due Date", "accounts", "Pay November mess and hostel dues by 15 December. Amount INR 34265.", "2026-12-03T09:00:00+05:30")
+
+    class Source:
+        def fetch(self, max_results=50, watermark=None):
+            return [message]
+
+    response = {"items": [{
+        "message_id": "fee-message", "title": "Mess & Hostel Fees Payment Due Date",
+        "due_at": "2026-12-15T23:59:59+05:30", "confidence": 0.95,
+        "submission_channel": "online_public", "details": "Payment due for hostel and mess fees.",
+    }]}
+    result = sync_emails(force=True, source=Source(), llm=FakeProvider([json.dumps(response)]))
+    assert result["actions"] == []
+    assert len(result["reminders"]) == 1
+    assert result["reminders"][0]["kind"] == "payment_reminder"
+    assert result["reminders"][0]["action_id"] is None
+    connection = init_connection(settings.db_path)
+    try:
+        assert connection.execute("SELECT count(*) FROM deadlines").fetchone()[0] == 1
+        assert connection.execute("SELECT count(*) FROM approval_queue").fetchone()[0] == 0
+        deadline = connection.execute("SELECT summary FROM deadlines").fetchone()[0]
+        assert "cannot process this payment" in deadline
     finally:
         connection.close()
 

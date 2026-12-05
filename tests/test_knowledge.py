@@ -49,4 +49,20 @@ def test_chat_uses_grounded_context_and_returns_citations(monkeypatch):
     monkeypatch.setattr("campus_chief.services.knowledge.get_llm", lambda: fake)
     result = answer_chat("Tell me about DAA")
     assert result["citations"] == ["daa.pdf p.2"]
-    assert "answer only from the provided context" in fake.calls[0]["system"].lower()
+    assert "only with claims supported by the provided context" in fake.calls[0]["system"].lower()
+
+
+def test_chat_handles_greeting_without_searching_or_calling_llm(monkeypatch):
+    monkeypatch.setattr("campus_chief.services.knowledge.search_knowledge_base", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("greetings should not search RAG")))
+    monkeypatch.setattr("campus_chief.services.knowledge.get_llm", lambda: (_ for _ in ()).throw(AssertionError("greetings should not call the LLM")))
+    result = answer_chat("hi bro")
+    assert result["route"] == "conversation"
+    assert "Hey bro" in result["answer"]
+    assert result["citations"] == []
+
+
+def test_chat_no_evidence_fallback_is_friendly_and_does_not_invent(monkeypatch):
+    monkeypatch.setattr("campus_chief.services.knowledge.search_knowledge_base", lambda *args, **kwargs: {"results": [], "fallback": False})
+    result = answer_chat("Who won the campus hackathon?")
+    assert result["route"] == "documents"
+    assert "couldn’t find" in result["answer"]

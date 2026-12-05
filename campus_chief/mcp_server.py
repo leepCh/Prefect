@@ -8,10 +8,11 @@ from campus_chief.knowledge.search import search_knowledge_base as _search
 from campus_chief.services.emails import fetch_new_emails as _fetch_emails
 from campus_chief.services.actions import execute_approved_action as _execute
 from campus_chief.services.forms import distill_web_form as _distill
+from campus_chief.timetable.repository import get_week as _get_timetable
 
 mcp = FastMCP("Campus Chief of Staff")
 EXPOSED_TOOLS = (
-    "get_schedule_and_deadlines", "propose_deadline_action", "log_verbal_deadline",
+    "get_schedule_and_deadlines", "get_timetable", "propose_deadline_action", "log_verbal_deadline",
     "search_knowledge_base", "fetch_new_emails", "distill_web_form", "execute_approved_action",
 )
 
@@ -20,6 +21,12 @@ EXPOSED_TOOLS = (
 def get_schedule_and_deadlines(start_date: str, end_date: str) -> dict:
     """Get classes, calendar events, and pending deadlines for a date range."""
     return _get_schedule(start_date, end_date)
+
+
+@mcp.tool()
+def get_timetable() -> dict:
+    """Get the active weekly timetable and its slots."""
+    return _get_timetable()
 
 
 @mcp.tool()

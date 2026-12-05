@@ -140,7 +140,39 @@ def _calendar_month_grid(tables: list[list[list[str]]]) -> list[dict]:
                 })
     return candidates
 
+def _normalize_timetable(document, academic_year_hint: str | None) -> None:
+    """Add timetable slots and effective dates to the shared field contract."""
+    from ..timetable.parsing import parse_timetable_document
+
+    parsed = parse_timetable_document(document)
+    for warning in parsed["warnings"]:
+        if warning not in document.warnings:
+            document.warnings.append(warning)
+    has_slots = bool(parsed["slots"])
+    source = "table" if document.tables and has_slots else "text"
+    document.fields.append(Field(name="slots", value=parsed["slots"], confidence=0.9 if has_slots else 0.0, source=source))
+    document.fields.append(Field(
+        name="timetable_meta",
+        value={
+            "effective_start": parsed["effective_start"],
+            "effective_end": parsed["effective_end"],
+            "unparsed": parsed["unparsed"],
+        },
+        confidence=0.9 if has_slots else 0.4,
+        source=source,
+    ))
+    if not has_slots:
+        document.warnings.append(
+            "No timetable slots were found in the extracted tables or text. Check the extraction details or edit the file."
+        )
+
+
 DOC_TYPES = {
+    "class_timetable": {
+        "default_strategy": "table",
+        "normalizer": _normalize_timetable,
+        "keywords": ("class timetable", "timetable", "lecture", "lab", "weekday"),
+    },
     "academic_calendar": {
         "default_strategy": "table",
         "normalizer": _normalize_calendar,

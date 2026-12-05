@@ -30,8 +30,8 @@ def _dedupe_key(source: str, title: str, due_at: str) -> str:
     return hashlib.sha1(f"{source}|{normalized}|{due_at[:10]}".encode()).hexdigest()
 
 
-def propose_deadline_action(deadline_obj: dict, proposed_action: dict, db_path: str | Path | None = None) -> dict:
-    """Create an idempotent deadline and awaiting approval card; never execute it."""
+def propose_deadline_action(deadline_obj: dict, proposed_action: dict | None, db_path: str | Path | None = None) -> dict:
+    """Create an idempotent deadline and optionally an approval card."""
     path = db_path or settings.db_path
     due_at = deadline_obj["due_at"]
     key = deadline_obj.get("dedupe_key") or _dedupe_key(deadline_obj.get("source", "manual"), deadline_obj["title"], due_at)
@@ -46,6 +46,9 @@ def propose_deadline_action(deadline_obj: dict, proposed_action: dict, db_path: 
         )
         row = connection.execute("SELECT deadline_id FROM deadlines WHERE dedupe_key=?", (key,)).fetchone()
         deadline_id = row["deadline_id"] if row else None
+        if proposed_action is None:
+            connection.commit()
+            return {"deadline_id": deadline_id, "action_id": None, "status": "pending", "inserted": bool(cursor.rowcount), "action_inserted": False}
         action_type = proposed_action.get("type", "add_calendar_event")
         identity_payload = {name: value for name, value in proposed_action.items() if name != "reasoning"}
         action_key = hashlib.sha1((key + "|" + json.dumps(identity_payload, sort_keys=True)).encode()).hexdigest()
@@ -80,7 +83,14 @@ def log_verbal_deadline(raw_note: str, reference_iso: str, db_path: str | Path |
     course_code = None
     connection = init_connection(db_path or settings.db_path)
     try:
-        codes = [row[0] for row in connection.execute("SELECT DISTINCT course_code FROM timetable")]
+        codes: set[str] = set()
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(timetable)").fetchall()}
+        if "course_code" in columns:
+            codes.update(row[0] for row in connection.execute("SELECT DISTINCT course_code FROM timetable") if row[0])
+        elif connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='timetable_slots'").fetchone():
+            codes.update(row[0] for row in connection.execute("SELECT DISTINCT course_code FROM timetable_slots") if row[0])
+        if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='timetable_legacy'").fetchone():
+            codes.update(row[0] for row in connection.execute("SELECT DISTINCT course_code FROM timetable_legacy") if row[0])
     finally:
         connection.close()
     for code in sorted(codes, key=len, reverse=True):

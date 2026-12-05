@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS student_profile (
 CREATE TABLE IF NOT EXISTS documents (
   doc_id TEXT PRIMARY KEY,
   filename TEXT NOT NULL,
-  doc_type TEXT NOT NULL CHECK (doc_type IN ('academic_calendar','course_plan','grade_card','assignment_pdf','ordinance_rules','resume_portfolio','past_form_answer','ordinance','resume')),
+  doc_type TEXT NOT NULL CHECK (doc_type IN ('academic_calendar','class_timetable','course_plan','grade_card','assignment_pdf','ordinance_rules','resume_portfolio','past_form_answer','ordinance','resume')),
   course_code TEXT,
   sha256 TEXT NOT NULL UNIQUE,
   page_count INTEGER,
@@ -46,12 +46,35 @@ CREATE INDEX IF NOT EXISTS ix_calendar_events_range ON calendar_events(start_at,
 
 CREATE TABLE IF NOT EXISTS timetable (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  weekday TEXT NOT NULL CHECK (weekday IN ('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday')),
-  course_code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  term_label TEXT,
+  effective_start TEXT,
+  effective_end TEXT,
+  source_doc_id TEXT REFERENCES documents(doc_id) ON DELETE CASCADE,
+  file_sha256 TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','active')),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S','now','+5 hours','+30 minutes') || '+05:30')
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_timetable_one_active ON timetable(status) WHERE status = 'active';
+CREATE UNIQUE INDEX IF NOT EXISTS ux_timetable_file_sha256 ON timetable(file_sha256) WHERE file_sha256 IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_timetable_source ON timetable(source_doc_id);
+
+CREATE TABLE IF NOT EXISTS timetable_slots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  timetable_id INTEGER NOT NULL REFERENCES timetable(id) ON DELETE CASCADE,
+  weekday INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),
   start_time TEXT NOT NULL,
   end_time TEXT NOT NULL,
-  room TEXT
+  course_code TEXT NOT NULL,
+  course_name TEXT,
+  slot_type TEXT NOT NULL DEFAULT 'other' CHECK (slot_type IN ('lecture','lab','tutorial','other')),
+  room TEXT,
+  instructor TEXT,
+  notes TEXT,
+  page INTEGER,
+  source_text TEXT
 ) STRICT;
+CREATE INDEX IF NOT EXISTS ix_timetable_slots_grid ON timetable_slots(timetable_id, weekday, start_time);
 
 CREATE TABLE IF NOT EXISTS deadlines (
     deadline_id INTEGER PRIMARY KEY AUTOINCREMENT,

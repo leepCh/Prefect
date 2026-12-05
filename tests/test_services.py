@@ -26,7 +26,12 @@ def test_override_uses_effective_weekday_classes(tmp_path, monkeypatch):
     connection = init_connection(path)
     connection.execute("INSERT INTO documents(doc_id,filename,doc_type,sha256) VALUES('doc_x','x.pdf','academic_calendar','x')")
     connection.execute("INSERT INTO calendar_events(source_doc_id,title,event_type,start_at,end_at,attributes_json) VALUES('doc_x','override','timetable_override','2026-11-25T00:00:00+05:30','2026-11-25T23:59:59+05:30',?)", (json.dumps({"override_day_of_week":"Thursday"}),))
-    connection.execute("INSERT INTO timetable(weekday,course_code,start_time,end_time,room) VALUES('Thursday','DAA','09:00','10:00','A1')")
+    connection.execute("INSERT INTO timetable(name,file_sha256,status) VALUES('Legacy test','test-sha-1','active')")
+    timetable_id = connection.execute("SELECT id FROM timetable WHERE status='active'").fetchone()[0]
+    connection.execute(
+        "INSERT INTO timetable_slots(timetable_id,weekday,course_code,start_time,end_time,room,slot_type) VALUES(?,3,'DAA','09:00','10:00','A1','lecture')",
+        (timetable_id,),
+    )
     connection.commit()
     connection.close()
     result = get_schedule_and_deadlines("2026-11-25", "2026-11-25", db_path=path)
@@ -38,7 +43,12 @@ def test_override_uses_effective_weekday_classes(tmp_path, monkeypatch):
 def test_verbal_deadline_and_propose_are_idempotent(tmp_path, monkeypatch):
     path = _db(tmp_path, monkeypatch)
     connection = init_connection(path)
-    connection.execute("INSERT INTO timetable(weekday,course_code,start_time,end_time) VALUES('Monday','DAA','09:00','10:00')")
+    connection.execute("INSERT INTO timetable(name,file_sha256,status) VALUES('Legacy test','test-sha-2','active')")
+    timetable_id = connection.execute("SELECT id FROM timetable WHERE status='active'").fetchone()[0]
+    connection.execute(
+        "INSERT INTO timetable_slots(timetable_id,weekday,course_code,start_time,end_time,slot_type) VALUES(?,0,'DAA','09:00','10:00','lecture')",
+        (timetable_id,),
+    )
     connection.commit()
     connection.close()
     result = log_verbal_deadline("DAA assignment due Friday 5 PM", "2026-11-25T10:00:00+05:30", db_path=path)

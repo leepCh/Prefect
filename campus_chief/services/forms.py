@@ -4,17 +4,26 @@ from __future__ import annotations
 
 from hashlib import sha256
 import json
-from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from pydantic import BaseModel, Field
 
 from campus_chief.config import settings
 from campus_chief.knowledge.search import search_knowledge_base
-from campus_chief.knowledge.store import COLLECTION_NAME, get_collection
 from campus_chief.llm.registry import get_llm
+from campus_chief.services.profile import merge_profile_facts, profile_key_for_label
 from db.db import init_connection
 
-TYPE_NAMES = {0:"short_text", 1:"paragraph", 2:"multiple_choice", 3:"checkboxes", 4:"dropdown", 5:"linear_scale", 6:"grid", 7:"date", 8:"time"}
+TYPE_NAMES = {
+    0: "short_text", 1: "paragraph", 2: "multiple_choice", 3: "checkboxes",
+    4: "dropdown", 5: "linear_scale", 6: "multiple_choice_grid",
+    7: "checkbox_grid", 8: "section_header", 9: "date", 10: "time", 13: "file_upload",
+}
+FILLABLE_TYPES = {"short_text", "paragraph", "multiple_choice", "checkboxes", "dropdown", "linear_scale", "date", "time"}
+
+
+def _connect_browser(playwright):
+    """Attach to the configured local Chromium-compatible browser over CDP."""
+    return playwright.chromium.connect_over_cdp(settings.browser_cdp_url)
 
 
 def _flatten_strings(value: object) -> list[str]:
@@ -26,11 +35,41 @@ def _flatten_strings(value: object) -> list[str]:
     return []
 
 
-def _contains_true(value: object) -> bool:
-    """Return whether nested public data contains a required marker."""
+def _required_flag(value: object) -> bool:
+    """Read a question's required marker from Google Forms public data."""
     if value is True:
         return True
-    return any(_contains_true(item) for item in value) if isinstance(value, list) else False
+    if isinstance(value, list):
+        # Question-detail records begin with a numeric ID; slot 2 is its
+        # required flag. Option rows have text labels rather than numeric IDs.
+        if len(value) > 2 and isinstance(value[0], int) and isinstance(value[2], (int, bool)):
+            return value[2] == 1 or value[2] is True
+        return any(_required_flag(item) for item in value)
+    return False
+
+
+def _option_labels(item: list, kind: int) -> list[str]:
+    """Extract actual choice labels without validation/help text."""
+    if kind not in {2, 3, 4, 6, 7}:
+        return []
+    labels: list[str] = []
+
+    def visit(value: object) -> None:
+        if not isinstance(value, list):
+            return
+        # Question detail: [numeric id, option rows, required, ...]. For grid
+        # types, each row is itself a question detail of this shape.
+        if len(value) > 1 and isinstance(value[0], int) and isinstance(value[1], list):
+            for option in value[1]:
+                strings = _flatten_strings(option)
+                if strings and strings[0].strip():
+                    labels.append(strings[0].strip())
+            return
+        for child in value:
+            visit(child)
+
+    visit(item[4:] if len(item) > 4 else [])
+    return list(dict.fromkeys(labels))
 
 
 def parse_public_load_data(data: object) -> list[dict]:
@@ -52,19 +91,19 @@ def parse_public_load_data(data: object) -> list[dict]:
         field_id = str(item[0])
         if field_id in seen or not item[1].strip():
             continue
-        seen.add(field_id)
         kind = item[3] if isinstance(item[3], int) else -1
-        options: list[str] = []
-        if len(item) > 4:
-            for nested in item[4:]:
-                labels = _flatten_strings(nested)
-                options.extend(value for value in labels if value.strip() and value != item[1])
+        # Section titles have numeric IDs too, but are not answerable fields.
+        if kind == 8:
+            continue
+        seen.add(field_id)
+        options = _option_labels(item, kind)
         fields.append({
             "field_id": field_id,
             "label": item[1].strip(),
             "type": TYPE_NAMES.get(kind, "unknown"),
             "options": list(dict.fromkeys(options)),
-            "required": _contains_true(item[4:]),
+            "required": _required_flag(item[4:]),
+            "fillable": TYPE_NAMES.get(kind, "unknown") in FILLABLE_TYPES,
         })
     return fields
 
@@ -80,14 +119,22 @@ def distill_web_form(url: str) -> dict:
         return {"supported": False, "message": "Install Playwright to read Google Forms using Chrome DevTools Protocol."}
     try:
         with sync_playwright() as playwright:
-            browser = playwright.chromium.connect_over_cdp("http://localhost:9222")
+            browser = _connect_browser(playwright)
             context = browser.contexts[0] if browser.contexts else browser.new_context()
             page = context.new_page()
             page.goto(url, wait_until="domcontentloaded", timeout=30000)
             data = page.evaluate("() => window.FB_PUBLIC_LOAD_DATA_ || null")
             page.close()
     except Exception as exc:
-        return {"supported": False, "message": f"Could not connect to the attached Chrome or read the form: {exc}"}
+        return {
+            "supported": False,
+            "message": (
+                f"Could not connect to the browser at {settings.browser_cdp_url}. "
+                "Start Brave with `brave-browser --remote-debugging-port=9222 "
+                '--user-data-dir="$HOME/.campus-chief-form-brave"`, sign into Google, '
+                f"and keep Brave open. Then retry. Details: {exc}"
+            ),
+        }
     if data is None:
         return {"supported": False, "message": "Google Forms did not expose FB_PUBLIC_LOAD_DATA_."}
     return {"supported": True, "fields": parse_public_load_data(data)}
@@ -112,12 +159,53 @@ class FormPreparation(BaseModel):
     missing_inputs: list[MissingInput] = Field(default_factory=list)
 
 
+def _direct_profile_answer(field: dict, profile: dict) -> AutoFilled | None:
+    """Map straightforward profile questions without relying on LLM guesses."""
+    if not field.get("fillable", field.get("type", "short_text") in FILLABLE_TYPES):
+        return None
+    key = profile_key_for_label(field.get("label", ""))
+    if key is None:
+        return None
+    value = profile.get(key)
+    if value is None or not str(value).strip():
+        return None
+    value = str(value).strip()
+    if key == "current_semester":
+        semester = {"1": "I", "2": "II", "3": "III", "4": "IV", "5": "V", "6": "VI", "7": "VII", "8": "VIII", "9": "IX", "10": "X", "11": "XI", "12": "XII"}
+        value = semester.get(value, value)
+    options = [str(option).strip().casefold() for option in field.get("options", [])]
+    if options and value.casefold() not in options:
+        return None
+    return AutoFilled(field_id=str(field["field_id"]), value=value, source="student_profile")
+
+
+def _answer_fits_field(field: dict, value: str) -> bool:
+    """Reject model answers that are not one of a question's listed choices."""
+    if field.get("type") not in {"multiple_choice", "checkboxes", "dropdown", "linear_scale"}:
+        # Older queued form records can contain validation hints (for example
+        # "@nitc.ac.in") on short-text fields. Those are not answer choices.
+        return True
+    options = {str(option).strip().casefold() for option in field.get("options", []) if str(option).strip()}
+    if not options:
+        return True
+    value = value.strip()
+    if field.get("type") == "checkboxes":
+        choices = [part.strip().casefold() for part in value.replace(";", ",").split(",") if part.strip()]
+        return bool(choices) and all(choice in options for choice in choices)
+    return value.casefold() in options
+
+
 def prepare_form(url: str, fields: list[dict]) -> dict:
     """Gather profile and semantic evidence, then queue an approval card."""
     connection = init_connection(settings.db_path)
     try:
         profile_row = connection.execute("SELECT * FROM student_profile WHERE id=1").fetchone()
         profile = dict(profile_row) if profile_row else {}
+        if profile:
+            profile.pop("id", None)
+            profile.pop("updated_at", None)
+            additional_facts = json.loads(profile.pop("preferences_json", "{}") or "{}")
+            profile.update(additional_facts)
     finally:
         connection.close()
     evidence: list[dict] = []
@@ -126,22 +214,42 @@ def prepare_form(url: str, fields: list[dict]) -> dict:
     for kind in ("resume_portfolio", "grade_card", "past_form_answer"):
         result = search_knowledge_base("student information relevant to form fields", doc_type=kind, k=3)
         evidence.extend({"source":item["citation"], "text":item["text"]} for item in result["results"])
+    fillable_fields = [
+        field for field in fields
+        if field.get("fillable", field.get("type", "short_text") in FILLABLE_TYPES)
+    ]
+    deterministic = [answer for field in fillable_fields if (answer := _direct_profile_answer(field, profile))]
     prompt = (
         "Fill factual fields only when the supplied evidence directly supports the value. Never guess. "
         "For every filled field cite exactly one source label from the evidence. Put all unsupported fields in missing_inputs.\n"
-        f"Form URL: {url}\nFields: {json.dumps(fields, ensure_ascii=False)}\nEvidence: {json.dumps(evidence, ensure_ascii=False)}"
+        f"Form URL: {url}\nFields: {json.dumps(fillable_fields, ensure_ascii=False)}\nEvidence: {json.dumps(evidence, ensure_ascii=False)}"
     )
-    prepared = get_llm().generate_structured("Prepare a form using only evidence and cite sources.", prompt, FormPreparation)
+    prepared = get_llm().generate_structured("Prepare a form using only evidence and cite sources.", prompt, FormPreparation) if fillable_fields else FormPreparation()
     source_labels = {item["source"] for item in evidence}
-    accepted = [entry for entry in prepared.auto_filled if entry.source in source_labels and entry.value.strip()]
-    missing = {entry.field_id: entry for entry in prepared.missing_inputs}
+    valid_ids = {str(field["field_id"]) for field in fillable_fields}
+    accepted_by_id = {entry.field_id: entry for entry in deterministic}
+    for entry in prepared.auto_filled:
+        field = next((candidate for candidate in fillable_fields if str(candidate["field_id"]) == entry.field_id), None)
+        if (
+            field
+            and entry.field_id not in accepted_by_id
+            and entry.source in source_labels
+            and entry.value.strip()
+            and _answer_fits_field(field, entry.value)
+        ):
+            accepted_by_id[entry.field_id] = entry
+    accepted = list(accepted_by_id.values())
+    accepted_ids = set(accepted_by_id)
+    missing = {entry.field_id: entry for entry in prepared.missing_inputs if entry.field_id in valid_ids and entry.field_id not in accepted_ids}
     for field in fields:
-        if field["field_id"] not in {item.field_id for item in accepted} and field["field_id"] not in missing:
+        if str(field["field_id"]) in valid_ids and str(field["field_id"]) not in accepted_ids and str(field["field_id"]) not in missing:
             missing[field["field_id"]] = MissingInput(field_id=field["field_id"], question=field["label"])
+    unsupported_fields = [field for field in fields if str(field["field_id"]) not in valid_ids]
     payload = {
         "type":"populate_form", "url":url, "fields":fields,
         "auto_filled":[item.model_dump() for item in accepted],
         "missing_inputs":[item.model_dump() for item in missing.values()],
+        "unsupported_fields":unsupported_fields,
     }
     dedupe_key = sha256((url + json.dumps(fields, sort_keys=True)).encode()).hexdigest()
     connection = init_connection(settings.db_path)
@@ -165,8 +273,8 @@ def prepare_form_url(url: str) -> dict:
     return prepare_form(url, distilled["fields"])
 
 
-def submit_form_answers(action_id: int, answers: dict[str, str]) -> dict:
-    """Add user-provided values to a pending form approval card."""
+def submit_form_answers(action_id: int, answers: dict[str, str], remember_profile: bool = False) -> dict:
+    """Save user-provided values to an approval card and optionally the profile."""
     connection = init_connection(settings.db_path)
     try:
         row = connection.execute("SELECT payload_json,status FROM approval_queue WHERE action_id=? AND action_type='populate_web_form'", (action_id,)).fetchone()
@@ -175,26 +283,38 @@ def submit_form_answers(action_id: int, answers: dict[str, str]) -> dict:
         if row["status"] != "awaiting_approval":
             raise ValueError("Form action is no longer awaiting approval")
         payload = json.loads(row["payload_json"])
-        valid_ids = {field["field_id"] for field in payload.get("fields", [])}
+        fields = {str(field["field_id"]): field for field in payload.get("fields", [])}
+        valid_ids = set(fields)
         auto = {item["field_id"]: item for item in payload.get("auto_filled", [])}
         missing = {item["field_id"]: item for item in payload.get("missing_inputs", [])}
+        profile_facts = {}
         for field_id, value in answers.items():
-            if field_id in valid_ids and value.strip():
-                auto[field_id] = {"field_id": field_id, "value": value.strip(), "source": "user"}
-                missing.pop(field_id, None)
+            normalized_id = str(field_id)
+            field = fields.get(normalized_id)
+            if not field or not value.strip() or not field.get("fillable", field.get("type", "short_text") in FILLABLE_TYPES):
+                continue
+            if not _answer_fits_field(field, value):
+                continue
+            auto[normalized_id] = {"field_id": normalized_id, "value": value.strip(), "source": "user"}
+            missing.pop(normalized_id, None)
+            profile_key = profile_key_for_label(field.get("label", ""))
+            if remember_profile and profile_key:
+                profile_facts[profile_key] = value.strip()
         payload["auto_filled"] = list(auto.values())
         payload["missing_inputs"] = list(missing.values())
         connection.execute("UPDATE approval_queue SET payload_json=? WHERE action_id=?", (json.dumps(payload, ensure_ascii=False), action_id))
+        profile_updated = merge_profile_facts(connection, profile_facts) if profile_facts else 0
         connection.commit()
-        return {"action_id": action_id, "status": "awaiting_approval", **payload}
+        return {"action_id": action_id, "status": "awaiting_approval", "profile_updated": profile_updated, **payload}
     finally:
         connection.close()
 
 
 def build_prefilled_url(url: str, answers: list[dict]) -> str:
-    """Build the Google Forms pre-filled URL without submitting the form."""
+    """Build a Google Forms pre-filled URL without submitting the form."""
     parsed = urlsplit(url)
-    query = parse_qsl(parsed.query, keep_blank_values=True)
+    answer_keys = {f"entry.{item['field_id']}" for item in answers}
+    query = [(key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True) if key != "usp" and key not in answer_keys]
     query.append(("usp", "pp_url"))
     query.extend((f"entry.{item['field_id']}", item["value"]) for item in answers)
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query), parsed.fragment))
@@ -204,42 +324,20 @@ def open_prefilled_form(url: str) -> None:
     """Open a pre-filled form in the user's existing Chrome session."""
     from playwright.sync_api import sync_playwright
     with sync_playwright() as playwright:
-        browser = playwright.chromium.connect_over_cdp("http://localhost:9222")
+        browser = _connect_browser(playwright)
         context = browser.contexts[0] if browser.contexts else browser.new_context()
         page = context.new_page()
         page.goto(url, wait_until="domcontentloaded", timeout=30000)
 
 
-def save_answers_to_knowledge(url: str, answers: list[dict]) -> str:
-    """Store approved answers as a past_form_answer document and vector."""
-    content = "Answers approved for form " + url + ":\n" + "\n".join(f"{item['field_id']}: {item['value']}" for item in answers)
-    digest = sha256(content.encode()).hexdigest()
-    doc_id = "doc_" + digest[:16]
-    filename = f"form_answers_{digest[:12]}.txt"
-    connection = init_connection(settings.db_path)
-    try:
-        existing = connection.execute("SELECT doc_id FROM documents WHERE sha256=?", (digest,)).fetchone()
-        if existing:
-            return existing["doc_id"]
-        collection = get_collection()
-        collection.upsert(
-            ids=[f"{doc_id}_p1_c0"], documents=[content],
-            metadatas=[{"doc_id":doc_id,"doc_type":"past_form_answer","course_code":"","filename":filename,"page":1,"chunk_index":0,"kind":"document"}],
-        )
-        connection.execute(
-            "INSERT INTO documents(doc_id,filename,doc_type,sha256,page_count,chunk_count,metadata_json) VALUES(?,?,?,?,?,?,?)",
-            (doc_id,filename,"past_form_answer",digest,1,1,json.dumps({"source_url":url})),
-        )
-        connection.commit()
-        return doc_id
-    finally:
-        connection.close()
-
-
 def execute_form_action(payload: dict) -> dict:
-    """Open the reviewed prefilled URL and index its approved answers."""
+    """Open a reviewed prefilled form; the user must review and submit it."""
     answers = payload.get("auto_filled", [])
     prefilled_url = build_prefilled_url(payload["url"], answers)
     open_prefilled_form(prefilled_url)
-    doc_id = save_answers_to_knowledge(payload["url"], answers) if answers else None
-    return {"prefilled_url":prefilled_url,"opened":True,"saved_doc_id":doc_id}
+    return {
+        "prefilled_url": prefilled_url,
+        "opened": True,
+        "submitted": False,
+        "message": "Form opened with suggested answers. Review them and click Submit in Google Forms; Campus Chief does not submit the form.",
+    }

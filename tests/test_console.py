@@ -37,3 +37,4 @@ def test_console_endpoints_are_registered():
     assert "/exports/{filename}" in paths
     assert "/forms/distill" in paths
     assert "/forms/answers" in paths
+    assert "/profile" in paths

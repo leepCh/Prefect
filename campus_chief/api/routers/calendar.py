@@ -8,13 +8,20 @@ from datetime import date
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
+from campus_chief.api.rejections import UploadRejected, rejection_response, response_for
 from campus_chief.calendar.schemas import CalendarEventDraft
-from campus_chief.calendar.repository import commit_drafts, list_events
+from campus_chief.calendar.conflicts import annotate_drafts, commit_guarded
+from campus_chief.calendar.repository import list_events
 from campus_chief.calendar.validation import normalize_title, validate_event_candidate
 from campus_chief.config import settings
 from campus_chief.doc_pipeline import parse_document
 from campus_chief.llm.registry import get_llm
-from campus_chief.services.documents import register_calendar_upload
+from campus_chief.services.documents import (
+    document_has_calendar_events,
+    find_document_by_sha,
+    register_calendar_upload,
+    sha256_bytes,
+)
 from campus_chief.knowledge.store import delete_document as delete_document_service
 from campus_chief.doc_pipeline.ingest import inspect
 from db.db import get_connection
@@ -38,7 +45,16 @@ async def parse_calendar(
     """Register, parse, and optionally commit a calendar PDF."""
     if file.content_type not in ("application/pdf", "application/octet-stream"):
         raise HTTPException(422, "Upload must be a PDF")
-    doc_id, path = await register_calendar_upload(file.filename or "upload.pdf", await file.read())
+    content = await file.read()
+    digest = sha256_bytes(content)
+    existing = find_document_by_sha(digest)
+    if existing and document_has_calendar_events(existing["doc_id"]):
+        return rejection_response(
+            "duplicate_file",
+            f"This exact calendar file was already committed ({existing['filename']}, uploaded {existing['ingested_at']}).",
+            {"filename": existing["filename"], "uploaded_at": existing["ingested_at"]},
+        )
+    doc_id, path = await register_calendar_upload(file.filename or "upload.pdf", content)
     if mode not in {"text", "vision", "auto", "compare"}:
         raise HTTPException(422, "mode must be 'text', 'vision', 'auto', or 'compare'")
     metadata = inspect(path)
@@ -95,10 +111,20 @@ async def parse_calendar(
         if year_bounds and (start_day < year_bounds[0] or end_day > year_bounds[1]):
             warnings.append(f"'{draft.title}' is outside academic year {academic_year_hint}")
         accepted.append(draft)
-    drafts = accepted
+    drafts, candidate_statuses = annotate_drafts(accepted)
+    draft_payloads = []
+    for draft, status in zip(drafts, candidate_statuses):
+        payload = draft.model_dump()
+        payload["match_status"] = status["status"]
+        payload["conflict_with"] = status["detail"]
+        draft_payloads.append(payload)
     committed = False
+    commit_result = None
     if commit:
-        commit_drafts(doc_id, drafts)
+        try:
+            commit_result = commit_guarded(doc_id, drafts)
+        except UploadRejected as exc:
+            return response_for(exc)
         committed = True
     extraction_path = None
     extraction_dir = settings.data_dir / "document_extractions"
@@ -117,7 +143,8 @@ async def parse_calendar(
         connection.close()
     return {
         "doc_id": doc_id,
-        "drafts": [draft.model_dump() for draft in drafts],
+        "drafts": draft_payloads,
+        "candidate_statuses": candidate_statuses,
         "comparison_drafts": [draft.model_dump() for draft in comparison] if comparison is not None else None,
         "warnings": warnings,
         "extractor_used": result.extractor_used,
@@ -130,12 +157,13 @@ async def parse_calendar(
             "diagnostics": result.diagnostics,
         },
         "committed": committed,
+        "commit_result": commit_result,
     }
 
 
 @router.post("/calendar/commit")
-def calendar_commit(body: CommitRequest) -> dict[str, int]:
-    """Commit user-reviewed event drafts."""
+def calendar_commit(body: CommitRequest) -> dict:
+    """Commit only new event drafts, rejecting conflicts and pure duplicates."""
     connection = get_connection(settings.db_path)
     try:
         exists = connection.execute("SELECT 1 FROM documents WHERE doc_id=?", (body.doc_id,)).fetchone()
@@ -143,13 +171,24 @@ def calendar_commit(body: CommitRequest) -> dict[str, int]:
         connection.close()
     if not exists:
         raise HTTPException(404, "Unknown document id")
-    return commit_drafts(body.doc_id, body.drafts)
+    try:
+        return commit_guarded(body.doc_id, body.drafts)
+    except UploadRejected as exc:
+        return response_for(exc)
 
 
 @router.get("/calendar/events")
 def calendar_events(start: str, end: str) -> list[dict]:
     """Return calendar events overlapping the requested timestamps."""
     return list_events(start, end)
+
+
+@router.delete("/calendar/uploads/{doc_id}")
+def delete_calendar_upload(doc_id: str) -> dict[str, bool]:
+    """Delete one committed calendar upload so a corrected file can replace it."""
+    if not delete_document_service(doc_id):
+        raise HTTPException(404, "Unknown document id")
+    return {"deleted": True}
 
 
 @router.delete("/documents/{doc_id}")

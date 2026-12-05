@@ -24,7 +24,12 @@ def render() -> None:
                     st.info(result.get("reason", "Sync skipped"))
                 else:
                     st.success(f"Fetched {result.get('fetched', 0)} · classified {result.get('classified', 0)}")
-                    st.write("Proposed deadlines")
+                    reminders = result.get("reminders", [])
+                    if reminders:
+                        st.write("Manual reminders (no payment or submission is performed)")
+                        st.json(reminders)
+                    st.write("Calendar reminders waiting for approval")
+                    st.caption("Approving these creates a calendar reminder. Campus Chief does not pay fees or submit applications/assignments.")
                     st.json(result.get("actions", []))
     with paste_tab:
         with st.form("paste_email"):
@@ -34,12 +39,17 @@ def render() -> None:
             received_date = st.date_input("Received date (Asia/Kolkata)", value=now.date())
             received_time = st.time_input("Received time", value=now.time().replace(tzinfo=None))
             body = st.text_area("Email body")
-            submitted = st.form_submit_button("Save email", disabled=not subject.strip() or not body.strip())
+            # Form edits do not rerun Streamlit until submission, so computing
+            # disabled from these fields can leave the submit button disabled.
+            submitted = st.form_submit_button("Save email")
         if submitted:
-            received = datetime.combine(received_date, received_time, tzinfo=ZoneInfo("Asia/Kolkata"))
-            saved = call(raw, "paste", api.paste_email, f"paste-{uuid4().hex}", subject, sender, body, received.astimezone(ZoneInfo("Asia/Kolkata")).isoformat(timespec="seconds"))
-            if saved:
-                st.success("Email saved. Run sync to classify it.")
+            if not subject.strip() or not body.strip():
+                st.warning("Enter both a subject and an email body before saving.")
+            else:
+                received = datetime.combine(received_date, received_time, tzinfo=ZoneInfo("Asia/Kolkata"))
+                saved = call(raw, "paste", api.paste_email, f"paste-{uuid4().hex}", subject.strip(), sender.strip(), body.strip(), received.astimezone(ZoneInfo("Asia/Kolkata")).isoformat(timespec="seconds"))
+                if saved:
+                    st.success("Email saved. Run sync to classify it.")
     with deadlines_tab:
         status = st.selectbox("Status", ["All", "pending", "in_progress", "submitted", "missed", "dismissed"])
         items = call(raw, "deadlines", api.deadlines, "" if status == "All" else status)

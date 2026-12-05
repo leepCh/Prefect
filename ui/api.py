@@ -81,6 +81,36 @@ def calendar_events(start: str, end: str) -> list[dict]:
     return request("GET", "/calendar/events", params={"start": start, "end": end})
 
 
+def parse_timetable(file_name: str, content: bytes) -> dict:
+    """Upload and parse a class timetable PDF for review."""
+    return request("POST", "/timetable/parse", files={"file": (file_name, content, "application/pdf")}, timeout=LONG_TIMEOUT)
+
+
+def commit_timetable(payload: dict) -> dict:
+    """Commit reviewed timetable slots."""
+    return request("POST", "/timetable/commit", json_body=payload)
+
+
+def timetable() -> dict:
+    """Fetch the active timetable and slots."""
+    return request("GET", "/timetable")
+
+
+def timetable_week() -> dict:
+    """Fetch the active weekly timetable grid."""
+    return request("GET", "/timetable/week")
+
+
+def delete_timetable(timetable_id: int) -> dict:
+    """Delete a timetable and its source upload."""
+    return request("DELETE", f"/timetable/{timetable_id}")
+
+
+def delete_calendar_upload(doc_id: str) -> dict:
+    """Delete one committed calendar upload for the replace path."""
+    return request("DELETE", f"/calendar/uploads/{doc_id}")
+
+
 def documents() -> list[dict]:
     """List indexed documents."""
     return request("GET", "/documents")
@@ -177,6 +207,26 @@ def prepare_form(url: str) -> dict:
     return request("POST", "/forms/prepare", json_body={"url": url}, timeout=LONG_TIMEOUT)
 
 
-def submit_form_answers(action_id: int, answers: dict[str, str]) -> dict:
+def submit_form_answers(action_id: int, answers: dict[str, str], remember_profile: bool = False) -> dict:
     """Add answers to a pending form action."""
-    return request("POST", "/forms/answers", json_body={"action_id": action_id, "answers": answers})
+    return request("POST", "/forms/answers", json_body={"action_id": action_id, "answers": answers, "remember_profile": remember_profile})
+
+
+def student_profile() -> dict:
+    """Read the local student profile used as form evidence."""
+    return request("GET", "/profile")
+
+
+def save_student_profile(profile: dict) -> dict:
+    """Save the local student profile and its optional application details."""
+    return request("PUT", "/profile", json_body=profile)
+
+
+def student_profile() -> dict:
+    """Read the local student profile used as form evidence."""
+    return request("GET", "/profile")
+
+
+def save_student_profile(profile: dict) -> dict:
+    """Save the local student profile and its optional form details."""
+    return request("PUT", "/profile", json_body=profile)

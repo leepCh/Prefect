@@ -38,6 +38,9 @@ def needs_repair(document: ExtractedDocument) -> bool:
         if events:
             return any(float(event.get("confidence", 1)) < LOW_CONFIDENCE for field in events for event in field.value if isinstance(event, dict))
         return bool(re.search(r"\b\d{1,2}[./-]\d{1,2}[./-]\d{4}\b|\b\d{4}-\d{1,2}-\d{1,2}\b", document.raw_text))
+    if document.doc_type == "class_timetable":
+        candidates = [field for field in document.fields if field.name == "slots" and isinstance(field.value, list) and field.value]
+        return not candidates
     return not document.fields
 
 
@@ -71,6 +74,8 @@ def repair(document: ExtractedDocument, llm) -> ExtractedDocument:
         system = "Normalize the extracted fields. Do not invent values. Missing values must be omitted. Preserve original strings, especially dates and amounts. Return fields_json as a JSON-encoded array of objects with name, value (string; serialize list/object values as JSON text), confidence (0.0-1.0), and source (text/table/ocr/vision)."
         if document.doc_type == "academic_calendar":
             system += " For academic calendars, extract only events whose exact date is explicitly mapped in the raw text/table. Understand month grids by matching the day cell and its adjacent event cell. Relative phrases such as 'Third Week of July' are not exact dates and must be omitted. Include an events field whose value is a JSON-encoded array of CalendarEventDraft objects with title, event_type, start_date, end_date, all_day, source_page, confidence, and evidence. Use YYYY-MM-DD."
+        if document.doc_type == "class_timetable":
+            system += " For class timetables, map columns by their header names (Day, Time, Course Code, Course Name, Type, Room, Instructor). Never concatenate cells or take a value from the wrong column. Include a slots field whose value is a JSON-encoded array of objects with weekday (0=Monday..6=Sunday), start_time and end_time in 24-hour HH:MM, course_code, course_name, slot_type (lecture/lab/tutorial/other), room, instructor, notes, page and source_text. Do not guess an ambiguous AM/PM time; omit that row instead. Effective dates must come from explicit text only."
         fixed = repair_llm.generate_structured(
             system,
             "Document type: " + document.doc_type + "\nRaw extraction:\n" + (document.raw_text or "")[:60000]

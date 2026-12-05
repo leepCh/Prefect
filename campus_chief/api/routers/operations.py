@@ -1,7 +1,7 @@
 """Thin REST wrappers for schedule, capture, approvals and actions."""
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from campus_chief.services.schedule import get_schedule_and_deadlines
 from campus_chief.services.deadlines import log_verbal_deadline
@@ -9,6 +9,7 @@ from campus_chief.services.approvals import list_approvals, approve, reject
 from campus_chief.services.actions import execute_approved_action
 from campus_chief.services.emails import sync_emails
 from campus_chief.services.forms import prepare_form_url, distill_web_form, submit_form_answers
+from campus_chief.services.profile import get_student_profile, save_student_profile
 from campus_chief.services.console import list_documents, list_deadlines, dismiss_deadline, load_demo_seed
 from campus_chief.services.knowledge import search_knowledge_base
 from campus_chief.config import settings
@@ -48,6 +49,18 @@ class FormAnswersRequest(BaseModel):
     """User values for missing fields on a pending form action."""
     action_id: int
     answers: dict[str, str]
+    remember_profile: bool = False
+
+
+class StudentProfileRequest(BaseModel):
+    """Locally stored personal facts for evidence-backed form suggestions."""
+    full_name: str
+    roll_number: str
+    college_email: str
+    personal_email: str = ""
+    branch: str
+    current_semester: int
+    additional_facts: dict[str, str] = Field(default_factory=dict)
 
 
 @router.get("/schedule")
@@ -164,11 +177,26 @@ def form_distill(url: str) -> dict:
 def form_answers(body: FormAnswersRequest) -> dict:
     """Add answers to an existing pending form approval card."""
     try:
-        return submit_form_answers(body.action_id, body.answers)
+        return submit_form_answers(body.action_id, body.answers, remember_profile=body.remember_profile)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+@router.get("/profile")
+def student_profile_get() -> dict:
+    """Read the locally stored student profile used by form preparation."""
+    return get_student_profile()
+
+
+@router.put("/profile")
+def student_profile_put(body: StudentProfileRequest) -> dict[str, bool]:
+    """Save the user's profile and optional application details locally."""
+    try:
+        return save_student_profile(body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.get("/exports/{filename}")

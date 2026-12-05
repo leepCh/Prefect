@@ -14,7 +14,7 @@ from ui import api
 @pytest.mark.parametrize(
     "page_name",
     [
-        "dashboard.py", "calendar_parser.py", "documents.py", "knowledge_search.py",
+        "dashboard.py", "calendar_parser.py", "timetable.py", "documents.py", "knowledge_search.py",
         "chat.py", "quick_note.py", "approvals.py", "emails.py", "forms.py",
     ],
 )
@@ -27,12 +27,20 @@ def test_page_loads_with_mocked_backend(monkeypatch, page_name):
         "knowledge_search": {"results": [], "fallback": False},
         "approvals": [],
         "deadlines": [],
+        "timetable": {"timetable": None, "slots": []},
+        "timetable_week": {"timetable": None, "slots": [], "days": {}},
+        "parse_timetable": {},
+        "commit_timetable": {},
+        "delete_timetable": {},
+        "delete_calendar_upload": {},
     }
     for name in (
         "schedule", "calendar_events", "documents", "knowledge_search", "approvals", "deadlines", "llm_logs",
         "seed", "parse_calendar", "commit_calendar", "delete_document", "ingest_document", "chat",
         "capture_verbal", "approve", "reject", "execute", "download_export", "dismiss_deadline",
         "sync_emails", "paste_email", "distill_form", "prepare_form", "submit_form_answers",
+        "student_profile", "save_student_profile", "parse_timetable", "commit_timetable", "timetable",
+        "timetable_week", "delete_timetable", "delete_calendar_upload",
     ):
         monkeypatch.setattr(api, name, lambda *args, _name=name, **kwargs: responses.get(_name, {}))
     path = Path(__file__).parents[1] / "ui" / "pages" / page_name
@@ -43,7 +51,7 @@ def test_page_loads_with_mocked_backend(monkeypatch, page_name):
 @pytest.mark.parametrize(
     "page_name",
     [
-        "dashboard.py", "calendar_parser.py", "documents.py", "knowledge_search.py",
+        "dashboard.py", "calendar_parser.py", "timetable.py", "documents.py", "knowledge_search.py",
         "chat.py", "quick_note.py", "approvals.py", "emails.py", "forms.py",
     ],
 )
@@ -57,6 +65,8 @@ def test_page_handles_backend_offline(monkeypatch, page_name):
         "seed", "parse_calendar", "commit_calendar", "delete_document", "ingest_document", "chat",
         "capture_verbal", "approve", "reject", "execute", "download_export", "dismiss_deadline",
         "sync_emails", "paste_email", "distill_form", "prepare_form", "submit_form_answers",
+        "student_profile", "save_student_profile", "parse_timetable", "commit_timetable", "timetable",
+        "timetable_week", "delete_timetable", "delete_calendar_upload",
     ):
         monkeypatch.setattr(api, name, offline)
     path = Path(__file__).parents[1] / "ui" / "pages" / page_name
@@ -72,6 +82,16 @@ def test_app_shell_handles_backend_offline(monkeypatch):
     monkeypatch.setattr(api, "health", offline)
     monkeypatch.setattr(api, "providers", offline)
     monkeypatch.setattr(api, "schedule", offline)
+    monkeypatch.setattr(api, "student_profile", offline)
     path = Path(__file__).parents[1] / "ui" / "app.py"
     app = AppTest.from_file(str(path), default_timeout=10).run()
     assert not app.exception
+
+
+def test_forms_page_locks_form_workflow_until_required_profile_is_saved(monkeypatch):
+    monkeypatch.setattr(api, "student_profile", lambda: {"exists": False, "additional_facts": {}, "current_semester": 1})
+    path = Path(__file__).parents[1] / "ui" / "pages" / "forms.py"
+    app = AppTest.from_file(str(path), default_timeout=10).run()
+    assert not app.exception
+    assert "Google Form URL" not in [widget.label for widget in app.text_input]
+    assert any("User Details" in item.value for item in app.info)

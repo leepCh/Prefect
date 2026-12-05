@@ -19,7 +19,7 @@ def render() -> None:
                 st.caption(f"Answered from: {item['route']}")
             for citation in item.get("citations", []):
                 st.caption(f"Source: {citation}")
-    prompt = st.chat_input("Ask about your campus documents or schedule")
+    prompt = st.chat_input("Ask about campus, or just chat")
     if prompt:
         history.append({"role":"user", "content":prompt})
         with st.chat_message("user"):
