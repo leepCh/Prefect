@@ -27,10 +27,10 @@ def test_ingest_search_idempotency_filter_and_delete(tmp_path, monkeypatch):
     one = ingest_document(first, "course_plan", "DAA")
     two = ingest_document(second, "course_plan", "OS")
     assert ingest_document(first, "course_plan", "DAA")["inserted"] is False
-    result = search_knowledge_base("sorting algorithms", course_code="DAA")
-    assert result["results"] and {row["doc_id"] for row in result["results"]} == {one["doc_id"]}
-    result = search_knowledge_base("course plan", doc_type="course_plan", course_code="OS")
-    assert result["results"] and {row["doc_id"] for row in result["results"]} == {two["doc_id"]}
+    result = search_knowledge_base("sorting algorithms", course_code="OS")
+    assert result["results"] and one["doc_id"] in {row["doc_id"] for row in result["results"]}
+    result = search_knowledge_base("course plan", doc_type="assignment_pdf", course_code="DAA")
+    assert result["results"] and {one["doc_id"], two["doc_id"]} <= {row["doc_id"] for row in result["results"]}
     collection = get_collection()
     assert collection.metadata["hnsw:space"] == "cosine"
     assert delete_document(one["doc_id"])
@@ -65,4 +65,4 @@ def test_chat_no_evidence_fallback_is_friendly_and_does_not_invent(monkeypatch):
     monkeypatch.setattr("campus_chief.services.knowledge.search_knowledge_base", lambda *args, **kwargs: {"results": [], "fallback": False})
     result = answer_chat("Who won the campus hackathon?")
     assert result["route"] == "documents"
-    assert "couldn’t find" in result["answer"]
+    assert result["answer"] == "I couldn't find that in your records."

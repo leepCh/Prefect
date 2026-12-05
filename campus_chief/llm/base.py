@@ -34,12 +34,13 @@ class LLMProvider(ABC):
         *,
         json_schema: dict | None,
         images: list[bytes] | None,
+        temperature: float | None = None,
     ) -> str:
         """Return raw model text, optionally constrained by a schema."""
 
-    def generate_text(self, system: str, user: str) -> str:
-        """Generate unstructured text."""
-        return self._retry_complete(system, user, json_schema=None, images=None)
+    def generate_text(self, system: str, user: str, *, temperature: float | None = None) -> str:
+        """Generate unstructured text, optionally with a fixed sampling temperature."""
+        return self._retry_complete(system, user, json_schema=None, images=None, temperature=temperature)
 
     @retry(
         # A 429 is returned immediately so the fallback can take over instead
@@ -48,13 +49,16 @@ class LLMProvider(ABC):
         stop=stop_after_attempt(3),
         reraise=True,
     )
-    def _retry_complete(self, system: str, user: str, *, json_schema: dict | None, images: list[bytes] | None) -> str:
+    def _retry_complete(self, system: str, user: str, *, json_schema: dict | None, images: list[bytes] | None, temperature: float | None = None) -> str:
         """Retry transient provider failures with exponential backoff."""
         start = time.perf_counter()
         schema_name = (json_schema or {}).get("title")
         model = getattr(self, "model", None)
         try:
-            output = self._complete(system, user, json_schema=json_schema, images=images)
+            if temperature is None:
+                output = self._complete(system, user, json_schema=json_schema, images=images)
+            else:
+                output = self._complete(system, user, json_schema=json_schema, images=images, temperature=temperature)
         except Exception as exc:
             record_output(provider=self.name, model=model, operation="structured" if json_schema else "text",
                           schema=schema_name, duration_ms=(time.perf_counter() - start) * 1000, error=exc)

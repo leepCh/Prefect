@@ -17,9 +17,9 @@ class FakeProvider(LLMProvider):
         self.responses = deque(responses or [])
         self.calls: list[dict] = []
 
-    def _complete(self, system: str, user: str, *, json_schema: dict | None, images: list[bytes] | None) -> str:
+    def _complete(self, system: str, user: str, *, json_schema: dict | None, images: list[bytes] | None, temperature: float | None = None) -> str:
         """Record call arguments and return the next queued response."""
-        self.calls.append({"system": system, "user": user, "json_schema": json_schema, "images": images})
+        self.calls.append({"system": system, "user": user, "json_schema": json_schema, "images": images, "temperature": temperature})
         if not self.responses:
             raise RuntimeError("FakeProvider response queue is empty")
         result = self.responses.popleft()

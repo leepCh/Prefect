@@ -1,6 +1,7 @@
 """Environment backed application settings."""
 
 from pathlib import Path
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -32,6 +33,12 @@ class Settings(BaseSettings):
     gemini_api_key: str | None = None
     gemini_model: str | None = None
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    @field_validator("data_dir", mode="after")
+    @classmethod
+    def _expand_data_dir(cls, value: Path) -> Path:
+        """Expand ~ from .env so every component uses the same absolute data dir."""
+        return value.expanduser()
 
     @property
     def db_path(self) -> Path:

@@ -18,6 +18,7 @@ class CalendarEventDraft(BaseModel):
     source_page: int = Field(ge=1)
     confidence: float = Field(ge=0, le=1)
     evidence: str
+    notes: str | None = None
 
 
 class CalendarExtraction(BaseModel):

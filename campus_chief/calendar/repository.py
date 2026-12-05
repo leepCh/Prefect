@@ -40,6 +40,7 @@ def commit_drafts(doc_id: str, drafts: list[CalendarEventDraft], db_path: str | 
                 "source_page": draft.source_page,
                 "confidence": draft.confidence,
                 "evidence": draft.evidence,
+                "notes": draft.notes,
             }
             attrs = {key: value for key, value in attrs.items() if value is not None}
             cursor = connection.execute(

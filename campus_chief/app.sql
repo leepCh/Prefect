@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS student_profile (
 CREATE TABLE IF NOT EXISTS documents (
   doc_id TEXT PRIMARY KEY,
   filename TEXT NOT NULL,
-  doc_type TEXT NOT NULL CHECK (doc_type IN ('academic_calendar','class_timetable','course_plan','grade_card','assignment_pdf','ordinance_rules','resume_portfolio','past_form_answer','ordinance','resume')),
+  doc_type TEXT NOT NULL CHECK (doc_type IN ('academic_calendar','class_timetable','course_plan','grade_card','assignment_pdf','ordinance_rules','resume_portfolio','past_form_answer','ordinance','resume','handbook','profile','auto','other')),
   course_code TEXT,
   sha256 TEXT NOT NULL UNIQUE,
   page_count INTEGER,

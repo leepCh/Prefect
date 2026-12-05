@@ -211,9 +211,8 @@ def prepare_form(url: str, fields: list[dict]) -> dict:
     evidence: list[dict] = []
     if profile:
         evidence.append({"source":"student_profile", "text":json.dumps(profile, ensure_ascii=False)})
-    for kind in ("resume_portfolio", "grade_card", "past_form_answer"):
-        result = search_knowledge_base("student information relevant to form fields", doc_type=kind, k=3)
-        evidence.extend({"source":item["citation"], "text":item["text"]} for item in result["results"])
+    result = search_knowledge_base("student information relevant to form fields", k=6)
+    evidence.extend({"source":item["citation"], "text":item["text"]} for item in result["results"])
     fillable_fields = [
         field for field in fields
         if field.get("fillable", field.get("type", "short_text") in FILLABLE_TYPES)

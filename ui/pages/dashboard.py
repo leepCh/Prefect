@@ -19,6 +19,11 @@ def render() -> None:
     selected = st.date_input("Day", value=today)
     if api.demo_mode() and st.button("Load seed data"):
         call(raw, "seed", api.seed)
+    needs_date = call(raw, "needs_date_deadlines", api.deadlines, "needs_date")
+    if needs_date:
+        st.subheader("Deadlines needing a date")
+        st.caption("Saved without inventing a date. Resolve these in Approvals.")
+        st.dataframe(frame(needs_date, ["title", "course_code", "status", "summary"]), use_container_width=True, hide_index=True)
     result = call(raw, "schedule", api.schedule, selected.isoformat(), selected.isoformat())
     if result:
         days = result.get("days", [])

@@ -17,7 +17,7 @@ class AnthropicProvider(LLMProvider):
         """Initialize from explicit credentials or environment settings."""
         self.api_key, self.model = api_key or os.getenv("ANTHROPIC_API_KEY") or settings.anthropic_api_key, model or os.getenv("ANTHROPIC_MODEL") or settings.anthropic_model
 
-    def _complete(self, system: str, user: str, *, json_schema: dict | None, images: list[bytes] | None) -> str:
+    def _complete(self, system: str, user: str, *, json_schema: dict | None, images: list[bytes] | None, temperature: float | None = None) -> str:
         """Call Anthropic Messages with optional forced structured tool use."""
         if not self.api_key or not self.model: raise LLMUnavailableError("ANTHROPIC_API_KEY and ANTHROPIC_MODEL must be configured")
         try:
@@ -27,6 +27,8 @@ class AnthropicProvider(LLMProvider):
             for image in images or []:
                 content.append({"type":"image","source":{"type":"base64","media_type":"image/png","data":base64.b64encode(image).decode()}})
             kwargs = {"model":self.model,"max_tokens":4096,"system":system,"messages":[{"role":"user","content":content}]}
+            if temperature is not None:
+                kwargs["temperature"] = temperature
             if json_schema:
                 kwargs["tools"]=[{"name":"emit_response","description":"Return the requested structured response","input_schema":json_schema}]
                 kwargs["tool_choice"]={"type":"tool","name":"emit_response"}

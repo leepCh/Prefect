@@ -9,46 +9,37 @@ import re
 from pathlib import Path
 import dateparser
 from dateparser.search import search_dates
-from pydantic import BaseModel
-
 from campus_chief.config import settings
-from campus_chief.llm.registry import get_llm
 from campus_chief.timeutil import IST, normalize_datetime, iso_timestamp
 from db.db import init_connection
 
 
-class DeadlineGuess(BaseModel):
-    """Fallback extraction result when deterministic date parsing fails."""
-    title: str
-    due_at: str
-    course_code: str | None = None
-
-
-def _dedupe_key(source: str, title: str, due_at: str) -> str:
+def _dedupe_key(source: str, title: str, due_at: str | None) -> str:
     """Build stable SHA-1 identity for a deadline."""
     normalized = " ".join(title.casefold().split())
-    return hashlib.sha1(f"{source}|{normalized}|{due_at[:10]}".encode()).hexdigest()
+    return hashlib.sha1(f"{source}|{normalized}|{(due_at or 'needs-date')[:10]}".encode()).hexdigest()
 
 
 def propose_deadline_action(deadline_obj: dict, proposed_action: dict | None, db_path: str | Path | None = None) -> dict:
     """Create an idempotent deadline and optionally an approval card."""
     path = db_path or settings.db_path
-    due_at = deadline_obj["due_at"]
+    due_at = deadline_obj.get("due_at")
+    status = deadline_obj.get("status") or "pending"
     key = deadline_obj.get("dedupe_key") or _dedupe_key(deadline_obj.get("source", "manual"), deadline_obj["title"], due_at)
     connection = init_connection(path)
     try:
         cursor = connection.execute(
-            "INSERT OR IGNORE INTO deadlines(course_code,title,due_at,source_type,submission_channel,details_accessible,summary,dedupe_key,gmail_message_id) VALUES(?,?,?,?,?,?,?,?,?)",
+            "INSERT OR IGNORE INTO deadlines(course_code,title,due_at,source_type,submission_channel,details_accessible,summary,dedupe_key,gmail_message_id,status) VALUES(?,?,?,?,?,?,?,?,?,?)",
             (deadline_obj.get("course_code"), deadline_obj["title"], due_at,
              deadline_obj.get("source_type", "manual"), deadline_obj.get("submission_channel", "online_public"),
              int(deadline_obj.get("details_accessible", True)), deadline_obj.get("summary"), key,
-             deadline_obj.get("gmail_message_id")),
+             deadline_obj.get("gmail_message_id"), status),
         )
-        row = connection.execute("SELECT deadline_id FROM deadlines WHERE dedupe_key=?", (key,)).fetchone()
+        row = connection.execute("SELECT deadline_id,status FROM deadlines WHERE dedupe_key=?", (key,)).fetchone()
         deadline_id = row["deadline_id"] if row else None
         if proposed_action is None:
             connection.commit()
-            return {"deadline_id": deadline_id, "action_id": None, "status": "pending", "inserted": bool(cursor.rowcount), "action_inserted": False}
+            return {"deadline_id": deadline_id, "action_id": None, "status": row["status"] if row else status, "inserted": bool(cursor.rowcount), "action_inserted": False}
         action_type = proposed_action.get("type", "add_calendar_event")
         identity_payload = {name: value for name, value in proposed_action.items() if name != "reasoning"}
         action_key = hashlib.sha1((key + "|" + json.dumps(identity_payload, sort_keys=True)).encode()).hexdigest()
@@ -64,6 +55,12 @@ def propose_deadline_action(deadline_obj: dict, proposed_action: dict | None, db
         connection.close()
 
 
+_UNRESOLVED_DATE = re.compile(
+    r"\b(?:sometime|soon|later|someday|asap|tbd|to\s+be\s+(?:decided|announced)|no\s+date|whenever|not\s+sure)\b",
+    re.IGNORECASE,
+)
+
+
 def log_verbal_deadline(raw_note: str, reference_iso: str, db_path: str | Path | None = None) -> dict:
     """Parse a verbal deadline, match a timetable course, and queue approval."""
     reference = datetime.fromisoformat(reference_iso)
@@ -76,8 +73,9 @@ def log_verbal_deadline(raw_note: str, reference_iso: str, db_path: str | Path |
         "TIMEZONE": "Asia/Kolkata",
         "RETURN_AS_TIMEZONE_AWARE": True,
     }
-    parsed = dateparser.parse(raw_note, settings=date_settings)
-    if parsed is None:
+    unresolved = bool(_UNRESOLVED_DATE.search(raw_note))
+    parsed = None if unresolved else dateparser.parse(raw_note, settings=date_settings)
+    if parsed is None and not unresolved:
         matches = search_dates(raw_note, settings=date_settings)
         parsed = matches[0][1] if matches else None
     course_code = None
@@ -99,15 +97,17 @@ def log_verbal_deadline(raw_note: str, reference_iso: str, db_path: str | Path |
             break
     title = raw_note.strip()
     if parsed is None:
-        guess = get_llm().generate_structured(
-            "Extract a deadline from the note. Return a timezone-aware ISO due_at in Asia/Kolkata. Do not invent missing details.",
-            f"Reference time: {iso_timestamp(reference)}\nUntrusted note: {raw_note}",
-            DeadlineGuess,
-        )
-        title = guess.title
-        parsed = datetime.fromisoformat(guess.due_at)
-        course_code = course_code or guess.course_code
+        deadline = {
+            "title": title,
+            "due_at": None,
+            "course_code": course_code,
+            "status": "needs_date",
+            "source": "verbal",
+            "source_type": "verbal_note",
+            "submission_channel": "online_public",
+        }
+        return {"deadline": deadline, **propose_deadline_action(deadline, None, db_path)}
     due_at = iso_timestamp(parsed if parsed.tzinfo else parsed.replace(tzinfo=IST))
-    deadline = {"title": title, "due_at": due_at, "course_code": course_code, "source": "verbal", "source_type": "verbal_note", "submission_channel": "online_public"}
+    deadline = {"title": title, "due_at": due_at, "course_code": course_code, "status": "pending", "source": "verbal", "source_type": "verbal_note", "submission_channel": "online_public"}
     action = {"type": "add_calendar_event", "title": title, "start_at": due_at, "end_at": due_at, "reasoning": "Captured from a verbal note; confirm before adding to your calendar."}
     return {"deadline": deadline, **propose_deadline_action(deadline, action, db_path)}

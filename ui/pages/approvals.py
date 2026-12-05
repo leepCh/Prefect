@@ -3,6 +3,7 @@
 import html
 from datetime import date, datetime, time
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import streamlit as st
 
@@ -435,6 +436,21 @@ def render() -> None:
     st.title("Approvals")
     st.caption("Review each proposed action. Nothing runs until you approve it.")
     raw = {}
+    needs_date = call(raw, "needs_date_deadlines", api.deadlines, "needs_date")
+    if needs_date:
+        st.subheader("Deadlines needing a date")
+        st.caption("These notes had no exact date, so no date was invented. Resolve one to move it into the pending deadline queue.")
+        for item in needs_date:
+            st.write(f"**{item.get('title', 'Untitled')}** · {item.get('course_code') or 'no course'}")
+            day_column, time_column, button_column = st.columns([2, 1, 1])
+            chosen_day = day_column.date_input("Due date", value=date.today(), key=f"needs_date_day_{item['deadline_id']}")
+            chosen_time = time_column.time_input("Due time", value=time(17, 0), key=f"needs_date_time_{item['deadline_id']}")
+            if button_column.button("Set date", key=f"needs_date_set_{item['deadline_id']}"):
+                resolved = datetime.combine(chosen_day, chosen_time, tzinfo=ZoneInfo("Asia/Kolkata")).isoformat(timespec="seconds")
+                result = call(raw, f"set_due_{item['deadline_id']}", api.set_deadline_due, item["deadline_id"], resolved)
+                if result:
+                    st.success("Deadline date saved.")
+                    st.rerun()
     pending_and_approved = call(raw, "approvals", api.approvals, "all")
     rejected = call(raw, "rejected_approvals", api.approvals, "rejected")
     if pending_and_approved is None:

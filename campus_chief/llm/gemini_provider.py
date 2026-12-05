@@ -16,7 +16,7 @@ class GeminiProvider(LLMProvider):
         """Initialize from explicit credentials or environment settings."""
         self.api_key, self.model = api_key or os.getenv("GEMINI_API_KEY") or settings.gemini_api_key, model or os.getenv("GEMINI_MODEL") or settings.gemini_model
 
-    def _complete(self, system: str, user: str, *, json_schema: dict | None, images: list[bytes] | None) -> str:
+    def _complete(self, system: str, user: str, *, json_schema: dict | None, images: list[bytes] | None, temperature: float | None = None) -> str:
         """Call Gemini with optional JSON response configuration."""
         if not self.api_key or not self.model: raise LLMUnavailableError("GEMINI_API_KEY and GEMINI_MODEL must be configured")
         try:
@@ -26,6 +26,8 @@ class GeminiProvider(LLMProvider):
             parts=[user]
             for image in images or []: parts.append(types.Part.from_bytes(data=image,mime_type="image/png"))
             config={"system_instruction":system}
+            if temperature is not None:
+                config["temperature"] = temperature
             if json_schema:
                 config["response_mime_type"]="application/json"
                 config["response_schema"]=json_schema

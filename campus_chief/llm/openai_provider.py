@@ -22,7 +22,7 @@ class OpenAIProvider(LLMProvider):
         self.model = model or os.getenv("OPENAI_MODEL") or settings.openai_model
         self.base_url = base_url
 
-    def _complete(self, system: str, user: str, *, json_schema: dict | None, images: list[bytes] | None) -> str:
+    def _complete(self, system: str, user: str, *, json_schema: dict | None, images: list[bytes] | None, temperature: float | None = None) -> str:
         """Call the OpenAI-compatible chat completion endpoint."""
         if not self.api_key or not self.model:
             raise LLMUnavailableError("OPENAI_API_KEY and OPENAI_MODEL must be configured")
@@ -34,6 +34,8 @@ class OpenAIProvider(LLMProvider):
                 import base64
                 content = [{"type":"text", "text":user}] + [{"type":"image_url", "image_url":{"url":"data:image/png;base64,"+base64.b64encode(i).decode()}} for i in images]
             kwargs = {"model": self.model, "messages": [{"role":"system","content":system},{"role":"user","content":content}]}
+            if temperature is not None:
+                kwargs["temperature"] = temperature
             if json_schema:
                 if self.json_object_mode:
                     kwargs["response_format"] = {"type": "json_object"}

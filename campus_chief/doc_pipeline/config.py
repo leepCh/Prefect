@@ -6,12 +6,91 @@ from datetime import date
 from .schema import Field
 
 
+def _classify_event(title: str, notes: str | None = None) -> str:
+    """Classify an event from its title and separately stored notes."""
+    text = f"{title} {notes or ''}".casefold()
+    if re.search(r"exam|assessment|mid[- ]?sem|end[- ]?sem|final examination|buffer day", text):
+        return "exam_window"
+    if re.search(r"reading\s*day|no\s+class|holiday|vacation|break|closed|day\s*off", text):
+        return "holiday"
+    if re.search(r"fest", text):
+        return "fest"
+    if re.search(r"timetable|\btt\b", text):
+        return "timetable_override"
+    if re.search(r"\bclass(?:es)?\b|lecture|lab|tutorial", text):
+        return "class"
+    return "other"
+
+
+def _calendar_header_events(tables: list[list[list[str]]], academic_year_hint: str | None) -> list[dict]:
+    """Read rows from tables that have explicit Date/Day/Event/Notes headers."""
+    from .extractors.date_rows import _one_date
+
+    weekdays = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+    events: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for table in tables:
+        header_index = None
+        columns: dict[str, int] = {}
+        for index, row in enumerate(table):
+            names = {str(cell).strip().casefold(): column for column, cell in enumerate(row) if str(cell).strip()}
+            if "date" in names and ("event" in names or "events" in names):
+                columns = names
+                header_index = index
+                break
+        if header_index is None:
+            continue
+        date_column = columns.get("date")
+        event_column = columns.get("event", columns.get("events"))
+        day_column = columns.get("day")
+        notes_column = columns.get("notes")
+        if date_column is None or event_column is None:
+            continue
+        for row in table[header_index + 1:]:
+            cells = [re.sub(r"\s+", " ", str(cell or "")).strip() for cell in row]
+            if max(date_column, event_column) >= len(cells):
+                continue
+            parsed = _one_date(cells[date_column], academic_year_hint)
+            title = re.sub(r"\s+", " ", cells[event_column]).strip(" .,:;|-")
+            if parsed is None or not title or title.casefold() in {"event", "events"}:
+                continue
+            notes = cells[notes_column].strip(" .,:;|-") if notes_column is not None and notes_column < len(cells) else ""
+            confidence = 0.9
+            if day_column is not None and day_column < len(cells):
+                day_name = cells[day_column].strip()[:3].casefold()
+                if day_name in weekdays and weekdays[day_name] != parsed.weekday():
+                    confidence = 0.6
+            key = (title.casefold(), parsed.isoformat())
+            if key in seen:
+                continue
+            seen.add(key)
+            evidence = " | ".join(cell for cell in cells if cell)
+            events.append({
+                "title": title[:240],
+                "start_date": parsed.isoformat(),
+                "end_date": parsed.isoformat(),
+                "start_time": None,
+                "end_time": None,
+                "all_day": True,
+                "notes": notes or None,
+                "event_type": _classify_event(title, notes),
+                "original_label": evidence[:500],
+                "source_page": 1,
+                "confidence": confidence,
+                "evidence": evidence[:500],
+            })
+    return events
+
+
 def _normalize_calendar(document, academic_year_hint: str | None) -> None:
     """Add conservative calendar event candidates to the shared field contract."""
     from .extractors.date_rows import extract_date_rows
     raw_text = document.raw_text or ""
     grid_events = _calendar_month_grid(document.tables or [])
-    if document.tables:
+    header_events = _calendar_header_events(document.tables or [], academic_year_hint)
+    if header_events:
+        events = header_events
+    elif document.tables:
         row_texts = []
         for table in document.tables:
             for row in table:
@@ -35,21 +114,9 @@ def _normalize_calendar(document, academic_year_hint: str | None) -> None:
         source = "table" if document.tables else "text"
         normalized = []
         for event in events:
-            line = event["original_label"].casefold()
             event_type = event.get("event_type")
             if not event_type or event_type == "other":
-                if any(word in line for word in ("exam", "assessment", "mid-sem", "end-sem", "quiz", "buffer day")):
-                    event_type = "exam_window"
-                elif any(word in line for word in ("holiday", "vacation", "closed", "jayanti", "day off")):
-                    event_type = "holiday"
-                elif any(word in line for word in ("fest", "festival", "cultural")):
-                    event_type = "fest"
-                elif "timetable" in line or "time table" in line or "working day" in line or re.search(r"\b(?:mon|tue|wed|thu|fri|sat|sun)\s+tt\b", line):
-                    event_type = "timetable_override"
-                elif any(word in line for word in ("class", "lecture", "lab", "tutorial")):
-                    event_type = "class"
-                else:
-                    event_type = "other"
+                event_type = _classify_event(event["title"], event.get("notes"))
             normalized.append({**event, "event_type": event_type, "confidence": event.get("confidence", 0.82)})
         document.fields.append(Field(name="events", value=normalized, confidence=0.82, source=source))
     else:

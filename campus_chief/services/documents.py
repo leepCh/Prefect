@@ -73,13 +73,13 @@ async def register_timetable_upload(filename: str, content: bytes) -> tuple[str,
     return await register_upload(filename, content, "class_timetable")
 
 
-def ingest_uploaded_pdf(filename: str, content: bytes, doc_type: str, course_code: str | None = None) -> dict:
-    """Persist a non-calendar upload and ingest it into the knowledge base."""
+def ingest_uploaded_pdf(filename: str, content: bytes, doc_type: str = "auto", course_code: str | None = None) -> dict:
+    """Persist an upload, auto-classify it, and ingest it into the knowledge base."""
     directory = settings.data_dir / "uploads"
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{uuid4().hex}.pdf"
     path.write_bytes(content)
-    result = ingest_document(path, doc_type, course_code)
+    result = ingest_document(path, doc_type, course_code, source_name=filename)
     if not result.get("inserted"):
         path.unlink(missing_ok=True)
     return result

@@ -44,19 +44,19 @@ class FallbackLLM:
         self.name = providers[0].name
         self.supports_vision = all(p.supports_vision for p in providers)
 
-    def generate_text(self, system: str, user: str) -> str:
+    def generate_text(self, system: str, user: str, *, temperature: float | None = None) -> str:
         """Generate text using the first available configured provider."""
-        return self._run("generate_text", system, user)
+        return self._run("generate_text", system, user, temperature=temperature)
 
     def generate_structured(self, system: str, user: str, schema: type[BaseModel], images: list[bytes] | None = None) -> BaseModel | list[BaseModel]:
         """Generate a validated response using the fallback chain."""
         return self._run("generate_structured", system, user, schema, images)
 
-    def _run(self, method: str, *args: Any) -> Any:
+    def _run(self, method: str, *args: Any, **kwargs: Any) -> Any:
         """Run a provider method and advance after transient typed failures."""
         last = None
         for provider in self.providers:
-            try: return getattr(provider, method)(*args)
+            try: return getattr(provider, method)(*args, **kwargs)
             except (LLMRateLimitError, LLMRequestError, LLMUnavailableError) as exc: last = exc
         raise last or LLMUnavailableError("No provider available")
 

@@ -24,7 +24,7 @@ def list_documents() -> list[dict]:
 
 def list_deadlines(status: str | None = None) -> list[dict]:
     """List deadlines, optionally filtering by a validated status."""
-    allowed = {"pending", "in_progress", "submitted", "missed", "dismissed"}
+    allowed = {"pending", "in_progress", "submitted", "missed", "dismissed", "needs_date"}
     if status and status not in allowed:
         raise ValueError(f"status must be one of {', '.join(sorted(allowed))}")
     connection = init_connection(settings.db_path)
@@ -34,6 +34,20 @@ def list_deadlines(status: str | None = None) -> list[dict]:
         else:
             rows = connection.execute("SELECT * FROM deadlines ORDER BY due_at")
         return [dict(row) for row in rows]
+    finally:
+        connection.close()
+
+
+def set_deadline_due(deadline_id: int, due_at: str) -> bool:
+    """Resolve a needs_date deadline and put it back in the pending queue."""
+    connection = init_connection(settings.db_path)
+    try:
+        cursor = connection.execute(
+            "UPDATE deadlines SET due_at=?,status='pending' WHERE deadline_id=? AND status='needs_date'",
+            (due_at, deadline_id),
+        )
+        connection.commit()
+        return cursor.rowcount > 0
     finally:
         connection.close()
 

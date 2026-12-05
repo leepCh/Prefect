@@ -1,12 +1,12 @@
 """Thin upload and chat HTTP wrappers."""
 
-from typing import Literal
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from campus_chief.services.knowledge import answer_chat
 from campus_chief.services.documents import ingest_uploaded_pdf
 from campus_chief.knowledge.search import search_knowledge_base
+from campus_chief.knowledge.store import update_document_type
 
 router = APIRouter()
 
@@ -14,10 +14,10 @@ router = APIRouter()
 @router.post("/documents/ingest")
 async def documents_ingest(
     file: UploadFile = File(...),
-    doc_type: Literal["course_plan", "grade_card", "assignment_pdf", "ordinance_rules", "resume_portfolio", "past_form_answer"] = Form(...),
+    doc_type: str = Form(default="auto"),
     course_code: str | None = Form(default=None),
 ) -> dict:
-    """Save and index an uploaded non-calendar document."""
+    """Save and auto-classify an uploaded PDF; legacy type/course fields are optional."""
     if file.content_type not in ("application/pdf", "application/octet-stream"):
         raise HTTPException(422, "Upload must be a PDF")
     try:
@@ -27,18 +27,27 @@ async def documents_ingest(
 
 
 class ChatRequest(BaseModel):
-    """Chat question and optional course filter."""
+    """Chat question and legacy optional course field."""
     message: str
     course_code: str | None = None
+
+
+@router.patch("/documents/{doc_id}/type")
+def document_type(doc_id: str, doc_type: str = "auto") -> dict:
+    """Correct an auto-detected document type."""
+    result = update_document_type(doc_id, doc_type)
+    if result is None:
+        raise HTTPException(404, "Document not found")
+    return result
 
 
 @router.post("/chat")
 def chat(body: ChatRequest) -> dict:
     """Answer with schedule facts or grounded document retrieval."""
-    return answer_chat(body.message, body.course_code)
+    return answer_chat(body.message)
 
 
 @router.get("/knowledge/search")
 def knowledge_search(query: str, doc_type: str | None = None, course_code: str | None = None, k: int = 4) -> dict:
-    """Search the knowledge base with document and course filters."""
+    """Search all indexed documents; legacy doc_type/course_code args are ignored."""
     return search_knowledge_base(query, doc_type=doc_type, course_code=course_code, k=k)

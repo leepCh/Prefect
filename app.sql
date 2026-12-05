@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS student_profile (
 CREATE TABLE IF NOT EXISTS documents (
   doc_id TEXT PRIMARY KEY,
   filename TEXT NOT NULL,
-  doc_type TEXT NOT NULL CHECK (doc_type IN ('academic_calendar','class_timetable','course_plan','grade_card','assignment_pdf','ordinance_rules','resume_portfolio','past_form_answer','ordinance','resume')),
+  doc_type TEXT NOT NULL CHECK (doc_type IN ('academic_calendar','class_timetable','course_plan','grade_card','assignment_pdf','ordinance_rules','resume_portfolio','past_form_answer','ordinance','resume','handbook','profile','auto','other')),
   course_code TEXT,
   sha256 TEXT NOT NULL UNIQUE,
   page_count INTEGER,
@@ -84,13 +84,13 @@ CREATE TABLE IF NOT EXISTS deadlines (
     dedupe_key TEXT UNIQUE,
     course_code TEXT,
     title TEXT NOT NULL,
-    due_at TEXT NOT NULL,
+    due_at TEXT,
     source_type TEXT NOT NULL CHECK (source_type IN ('email','verbal_note','assignment_pdf','manual')),
     submission_channel TEXT NOT NULL CHECK (submission_channel IN ('offline_physical','portal_auth_walled','online_public','web_form')),
     details_accessible INTEGER NOT NULL DEFAULT 1 CHECK (details_accessible IN (0,1)),
     channel_meta_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(channel_meta_json)),
     summary TEXT,
-    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','in_progress','submitted','missed','dismissed')),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','in_progress','submitted','missed','dismissed','needs_date')),
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S','now','+5 hours','+30 minutes') || '+05:30')
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_deadlines_status_due ON deadlines(status, due_at);

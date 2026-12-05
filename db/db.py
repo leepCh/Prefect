@@ -22,13 +22,13 @@ _DOCUMENT_COLUMNS = (
 
 
 def _rebuild_documents(connection: sqlite3.Connection) -> None:
-    """Recreate documents with the new doc_type CHECK while preserving every row."""
+    """Recreate documents with the expanded auto-detected doc_type CHECK."""
     connection.execute(
         """
         CREATE TABLE documents_new (
           doc_id TEXT PRIMARY KEY,
           filename TEXT NOT NULL,
-          doc_type TEXT NOT NULL CHECK (doc_type IN ('academic_calendar','class_timetable','course_plan','grade_card','assignment_pdf','ordinance_rules','resume_portfolio','past_form_answer','ordinance','resume')),
+          doc_type TEXT NOT NULL CHECK (doc_type IN ('academic_calendar','class_timetable','course_plan','grade_card','assignment_pdf','ordinance_rules','resume_portfolio','past_form_answer','ordinance','resume','handbook','profile','auto','other')),
           course_code TEXT,
           sha256 TEXT NOT NULL UNIQUE,
           page_count INTEGER,
@@ -48,6 +48,34 @@ def _rebuild_documents(connection: sqlite3.Connection) -> None:
     connection.execute("ALTER TABLE documents_new RENAME TO documents")
 
 
+def _rebuild_deadlines(connection: sqlite3.Connection) -> None:
+    """Recreate deadlines with nullable due dates and the needs_date status."""
+    connection.execute(
+        """
+        CREATE TABLE deadlines_new (
+            deadline_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_doc_id TEXT REFERENCES documents(doc_id) ON DELETE SET NULL,
+            external_ref_id TEXT UNIQUE,
+            gmail_message_id TEXT,
+            dedupe_key TEXT UNIQUE,
+            course_code TEXT,
+            title TEXT NOT NULL,
+            due_at TEXT,
+            source_type TEXT NOT NULL CHECK (source_type IN ('email','verbal_note','assignment_pdf','manual')),
+            submission_channel TEXT NOT NULL CHECK (submission_channel IN ('offline_physical','portal_auth_walled','online_public','web_form')),
+            details_accessible INTEGER NOT NULL DEFAULT 1 CHECK (details_accessible IN (0,1)),
+            channel_meta_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(channel_meta_json)),
+            summary TEXT,
+            status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','in_progress','submitted','missed','dismissed','needs_date')),
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S','now','+5 hours','+30 minutes') || '+05:30')
+        ) STRICT
+        """
+    )
+    connection.execute("INSERT INTO deadlines_new SELECT * FROM deadlines")
+    connection.execute("DROP TABLE deadlines")
+    connection.execute("ALTER TABLE deadlines_new RENAME TO deadlines")
+
+
 def _migrate(connection: sqlite3.Connection) -> None:
     """Apply small, idempotent schema migrations before the main schema script."""
     connection.execute("PRAGMA foreign_keys = OFF")
@@ -63,8 +91,13 @@ def _migrate(connection: sqlite3.Connection) -> None:
         document_row = connection.execute(
             "SELECT sql FROM sqlite_master WHERE type='table' AND name='documents'"
         ).fetchone()
-        if document_row and document_row[0] and "class_timetable" not in document_row[0]:
+        if document_row and document_row[0] and "handbook" not in document_row[0]:
             _rebuild_documents(connection)
+        deadline_row = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='deadlines'"
+        ).fetchone()
+        if deadline_row and deadline_row[0] and "needs_date" not in deadline_row[0]:
+            _rebuild_deadlines(connection)
         connection.commit()
     finally:
         connection.execute("PRAGMA foreign_keys = ON")

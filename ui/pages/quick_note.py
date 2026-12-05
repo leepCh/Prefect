@@ -26,7 +26,11 @@ def render() -> None:
             deadline = result.get("deadline", {})
             st.success(f"Captured: {deadline.get('title', note)}")
             st.write(f"Course: {deadline.get('course_code') or 'not matched'}")
-            st.write(f"Due: {deadline.get('due_at', 'not resolved')}")
+            if deadline.get("due_at"):
+                st.write(f"Due: {deadline.get('due_at')}")
+            else:
+                st.warning("No exact date was found, so nothing was invented. Resolve the date in Approvals or on the Dashboard.")
+            st.write(f"Status: {result.get('status', deadline.get('status', 'pending'))}")
             st.write("Approval card")
             st.json({key:result.get(key) for key in ("action_id", "status", "deadline_id") if key in result})
     raw_response(raw)

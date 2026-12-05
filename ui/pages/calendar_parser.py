@@ -13,7 +13,7 @@ from ui import api
 from ui.common import call, frame, raw_response
 
 EVENT_TYPES = ["exam_window", "holiday", "timetable_override", "fest", "class", "other"]
-EDIT_FIELDS = ["selected", "title", "event_type", "start_date", "end_date", "start_time", "end_time", "all_day", "override_day_of_week", "confidence", "status", "conflict_with", "check", "evidence", "source_page"]
+EDIT_FIELDS = ["selected", "title", "event_type", "start_date", "end_date", "start_time", "end_time", "all_day", "notes", "override_day_of_week", "confidence", "status", "conflict_with", "check", "evidence", "source_page"]
 STATUS_CLASSES = {"committed": "approved", "approved": "approved", "pending": "pending", "rejected": "rejected", "edited": "edited"}
 
 
@@ -202,7 +202,7 @@ def render() -> None:
             drafts = []
             for row in selected.to_dict(orient="records"):
                 draft = {}
-                for key in ["title", "event_type", "start_date", "end_date", "start_time", "end_time", "all_day", "override_day_of_week", "confidence", "evidence", "source_page"]:
+                for key in ["title", "event_type", "start_date", "end_date", "start_time", "end_time", "all_day", "notes", "override_day_of_week", "confidence", "evidence", "source_page"]:
                     value = row.get(key)
                     if pd.isna(value):
                         value = None

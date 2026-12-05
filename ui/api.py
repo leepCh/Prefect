@@ -116,12 +116,14 @@ def documents() -> list[dict]:
     return request("GET", "/documents")
 
 
-def ingest_document(file_name: str, content: bytes, doc_type: str, course_code: str = "") -> dict:
-    """Upload and index a non-calendar PDF."""
-    data = {"doc_type": doc_type}
-    if course_code:
-        data["course_code"] = course_code
-    return request("POST", "/documents/ingest", data=data, files={"file": (file_name, content, "application/pdf")}, timeout=LONG_TIMEOUT)
+def ingest_document(file_name: str, content: bytes, doc_type: str = "auto") -> dict:
+    """Upload and auto-classify a PDF."""
+    return request("POST", "/documents/ingest", data={"doc_type": doc_type}, files={"file": (file_name, content, "application/pdf")}, timeout=LONG_TIMEOUT)
+
+
+def update_document_type(doc_id: str, doc_type: str = "auto") -> dict:
+    """Correct an auto-detected document type."""
+    return request("PATCH", f"/documents/{doc_id}/type", params={"doc_type": doc_type})
 
 
 def delete_document(doc_id: str) -> dict:
@@ -129,22 +131,14 @@ def delete_document(doc_id: str) -> dict:
     return request("DELETE", f"/documents/{doc_id}")
 
 
-def knowledge_search(query: str, doc_type: str = "", course_code: str = "", k: int = 4) -> dict:
-    """Run semantic knowledge search."""
-    params = {"query": query, "k": k}
-    if doc_type:
-        params["doc_type"] = doc_type
-    if course_code:
-        params["course_code"] = course_code
-    return request("GET", "/knowledge/search", params=params)
+def knowledge_search(query: str, k: int = 4) -> dict:
+    """Search all indexed documents."""
+    return request("GET", "/knowledge/search", params={"query": query, "k": k})
 
 
-def chat(message: str, course_code: str = "") -> dict:
+def chat(message: str) -> dict:
     """Ask the grounded chat endpoint."""
-    body = {"message": message}
-    if course_code:
-        body["course_code"] = course_code
-    return request("POST", "/chat", json_body=body, timeout=LONG_TIMEOUT)
+    return request("POST", "/chat", json_body={"message": message}, timeout=LONG_TIMEOUT)
 
 
 def capture_verbal(raw_note: str, reference_iso: str) -> dict:
@@ -185,6 +179,11 @@ def deadlines(status: str = "") -> list[dict]:
 def dismiss_deadline(deadline_id: int) -> dict:
     """Dismiss a deadline."""
     return request("POST", f"/deadlines/{deadline_id}/dismiss")
+
+
+def set_deadline_due(deadline_id: int, due_at: str) -> dict:
+    """Resolve a deadline that was saved without a date."""
+    return request("POST", f"/deadlines/{deadline_id}/due", json_body={"due_at": due_at})
 
 
 def sync_emails(force: bool = False) -> dict:

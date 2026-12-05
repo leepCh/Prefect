@@ -10,7 +10,6 @@ def render() -> None:
     """Render conversation history and ask the chat backend."""
     st.title("Chat")
     raw = {}
-    course_code = st.sidebar.text_input("Chat course filter", key="chat_course_filter")
     history = st.session_state.setdefault("chat_history", [])
     for item in history:
         with st.chat_message(item["role"]):
@@ -25,7 +24,7 @@ def render() -> None:
         with st.chat_message("user"):
             st.write(prompt)
         with st.chat_message("assistant"):
-            result = call(raw, "chat", api.chat, prompt, course_code)
+            result = call(raw, "chat", api.chat, prompt)
             if result:
                 st.write(result.get("answer", ""))
                 if result.get("route"):

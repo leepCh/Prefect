@@ -1,5 +1,7 @@
 """Thin REST wrappers for schedule, capture, approvals and actions."""
 
+from datetime import datetime
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
@@ -10,7 +12,7 @@ from campus_chief.services.actions import execute_approved_action
 from campus_chief.services.emails import sync_emails
 from campus_chief.services.forms import prepare_form_url, distill_web_form, submit_form_answers
 from campus_chief.services.profile import get_student_profile, save_student_profile
-from campus_chief.services.console import list_documents, list_deadlines, dismiss_deadline, load_demo_seed
+from campus_chief.services.console import list_documents, list_deadlines, dismiss_deadline, load_demo_seed, set_deadline_due
 from campus_chief.services.knowledge import search_knowledge_base
 from campus_chief.config import settings
 from pathlib import Path
@@ -29,6 +31,11 @@ class VerbalCapture(BaseModel):
 class ApproveRequest(BaseModel):
     """Optional edited approval payload."""
     edited_payload: dict | None = None
+
+
+class DueDateRequest(BaseModel):
+    """Resolved due timestamp for a deadline that was saved without a date."""
+    due_at: str
 
 
 class PasteEmail(BaseModel):
@@ -148,6 +155,20 @@ def deadlines_list(status: str | None = None) -> list[dict]:
         return list_deadlines(status)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/deadlines/{deadline_id}/due")
+def deadline_set_due(deadline_id: int, body: DueDateRequest) -> dict[str, bool]:
+    """Resolve a needs_date deadline from the Approvals or Dashboard UI."""
+    try:
+        parsed = datetime.fromisoformat(body.due_at)
+    except ValueError as exc:
+        raise HTTPException(422, "due_at must be an ISO timestamp") from exc
+    if parsed.tzinfo is None:
+        raise HTTPException(422, "due_at must include a timezone offset")
+    if not set_deadline_due(deadline_id, body.due_at):
+        raise HTTPException(404, "Unknown or already-resolved deadline id")
+    return {"updated": True}
 
 
 @router.post("/deadlines/{deadline_id}/dismiss")
