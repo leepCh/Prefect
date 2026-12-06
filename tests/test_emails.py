@@ -3,15 +3,44 @@
 import json
 from campus_chief.config import settings
 from campus_chief.llm.fake import FakeProvider
-from campus_chief.services.email_sources import RawEmail, SeedEmailSource
-from campus_chief.services.emails import _source, sync_emails
+from campus_chief.services.email_sources import CompositeEmailSource, PasteEmailSource, RawEmail, SeedEmailSource
+from campus_chief.services.emails import _source, store_pasted_email, sync_emails
 from db.db import init_connection
 
 
-def test_demo_mode_setting_selects_seed_source(monkeypatch):
+def test_demo_mode_merges_seed_and_pasted_sources(monkeypatch):
     monkeypatch.setattr(settings, "demo_mode", True)
     monkeypatch.delenv("DEMO_MODE", raising=False)
-    assert isinstance(_source(), SeedEmailSource)
+    source = _source()
+    assert isinstance(source, CompositeEmailSource)
+    assert any(isinstance(item, SeedEmailSource) for item in source.sources)
+    assert any(isinstance(item, PasteEmailSource) for item in source.sources)
+
+
+def test_demo_mode_classifies_pasted_email(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path / "data")
+    monkeypatch.setattr(settings, "demo_mode", True)
+    settings.data_dir.mkdir()
+    init_connection(settings.db_path).close()
+    store_pasted_email({
+        "message_id": "paste-test-1", "subject": "OS quiz due tomorrow", "sender": "faculty",
+        "body": "The Operating Systems quiz is due 9 December 2026 at 10 AM.",
+        "received_at": "2026-12-06T09:00:00+05:30",
+    })
+    response = {"items": [{
+        "message_id": "paste-test-1", "title": "Operating Systems quiz", "due_at": "2026-12-09T10:00:00+05:30",
+        "course_code": "OS", "confidence": 0.95, "submission_channel": "online_public", "details": "Quiz",
+    }]}
+    result = sync_emails(force=True, llm=FakeProvider([json.dumps(response)]))
+    assert result["skipped"] is False
+    assert result["classified"] >= 1
+    assert any(action["action_id"] for action in result["actions"])
+    connection = init_connection(settings.db_path)
+    try:
+        titles = {row[0] for row in connection.execute("SELECT title FROM deadlines")}
+        assert "Operating Systems quiz" in titles
+    finally:
+        connection.close()
 
 
 def test_seed_noise_gate_cache_and_deadline_approval(tmp_path, monkeypatch):

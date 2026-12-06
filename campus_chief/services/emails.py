@@ -16,8 +16,8 @@ from campus_chief.config import settings
 from campus_chief.llm.registry import get_llm
 from campus_chief.services.deadlines import propose_deadline_action
 from campus_chief.services.email_sources import (
-    EmailAuthError, EmailSource, ImapEmailSource, PasteEmailSource, RawEmail, SeedEmailSource,
-    _epoch,
+    CompositeEmailSource, EmailAuthError, EmailSource, ImapEmailSource, PasteEmailSource, RawEmail,
+    SeedEmailSource, _epoch,
 )
 from campus_chief.timeutil import IST, iso_timestamp, now_ist
 from db.db import init_connection
@@ -50,9 +50,13 @@ def clean_body(body: str) -> str:
 
 
 def _source() -> EmailSource:
-    """Choose the configured local/demo or IMAP adapter."""
+    """Choose the configured local/demo or IMAP adapter.
+
+    Demo mode still classifies emails pasted through the Paste Email tab, so
+    it merges the bundled seed emails with the local paste source.
+    """
     if settings.demo_mode or os.getenv("DEMO_MODE", "0") == "1":
-        return SeedEmailSource()
+        return CompositeEmailSource(SeedEmailSource(), PasteEmailSource())
     if settings.imap_host and settings.imap_user and settings.imap_app_password:
         return ImapEmailSource()
     return PasteEmailSource()
@@ -71,18 +75,21 @@ def _cache_message(connection: sqlite3.Connection, message_id: str, result: list
 
 def sync_emails(max_results: int = 50, force: bool = False, *, source: EmailSource | None = None, llm: object | None = None) -> dict:
     """Fetch, noise-gate and classify new emails in batches of at most ten."""
-    connection = init_connection(settings.db_path)
-    try:
-        watermark, last_synced_at = _sync_watermark(connection)
-        if last_synced_at and not force:
-            last = datetime.fromisoformat(last_synced_at)
-            if last.tzinfo is None:
-                last = last.replace(tzinfo=IST)
-            if (now_ist() - last).total_seconds() < 30 * 60:
-                return {"skipped": True, "reason": "Last sync was less than 30 minutes ago", "classified": 0, "actions": []}
-    finally:
-        connection.close()
     source = source or _source()
+    is_imap = isinstance(source, ImapEmailSource)
+    watermark: int | None = None
+    if is_imap:
+        connection = init_connection(settings.db_path)
+        try:
+            watermark, last_synced_at = _sync_watermark(connection)
+            if last_synced_at and not force:
+                last = datetime.fromisoformat(last_synced_at)
+                if last.tzinfo is None:
+                    last = last.replace(tzinfo=IST)
+                if (now_ist() - last).total_seconds() < 30 * 60:
+                    return {"skipped": True, "reason": "Last sync was less than 30 minutes ago", "classified": 0, "actions": []}
+        finally:
+            connection.close()
     try:
         raw_emails = source.fetch(max_results=max_results, watermark=watermark)
     except EmailAuthError as exc:
@@ -148,16 +155,17 @@ def sync_emails(max_results: int = 50, force: bool = False, *, source: EmailSour
             connection.commit()
         finally:
             connection.close()
-    latest = max((_epoch(item.received_at) for item in raw_emails), default=int(now_ist().timestamp()))
-    connection = init_connection(settings.db_path)
-    try:
-        connection.execute(
-            "INSERT INTO sync_state(channel,last_sync_epoch,last_synced_at) VALUES('imap_college',?,?) ON CONFLICT(channel) DO UPDATE SET last_sync_epoch=excluded.last_sync_epoch,last_synced_at=excluded.last_synced_at",
-            (latest, iso_timestamp(now_ist())),
-        )
-        connection.commit()
-    finally:
-        connection.close()
+    if is_imap:
+        latest = max((_epoch(item.received_at) for item in raw_emails), default=int(now_ist().timestamp()))
+        connection = init_connection(settings.db_path)
+        try:
+            connection.execute(
+                "INSERT INTO sync_state(channel,last_sync_epoch,last_synced_at) VALUES('imap_college',?,?) ON CONFLICT(channel) DO UPDATE SET last_sync_epoch=excluded.last_sync_epoch,last_synced_at=excluded.last_synced_at",
+                (latest, iso_timestamp(now_ist())),
+            )
+            connection.commit()
+        finally:
+            connection.close()
     return {"skipped": False, "fetched": len(raw_emails), "noise_gated": len(gated), "classified": classified_count, "actions": actions, "reminders": reminders}
 
 

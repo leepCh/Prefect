@@ -48,17 +48,40 @@ class SeedEmailSource(EmailSource):
 class PasteEmailSource(EmailSource):
     """Read messages submitted through the local paste endpoint."""
     def fetch(self, max_results: int = 50, watermark: int | None = None) -> list[RawEmail]:
-        """Return locally pasted messages newer than the watermark."""
+        """Return locally pasted messages, ignoring the IMAP watermark.
+
+        Pasted mail is user-supplied and already bounded by ``max_results``.
+        The watermark tracks how far IMAP was read, so applying it here hid
+        pasted messages whose received date was older than the last sync.
+        Already-classified messages are filtered separately by message id.
+        """
         from db.db import get_connection
         connection = get_connection(settings.db_path)
         try:
             rows = connection.execute("SELECT * FROM pasted_emails ORDER BY received_at DESC LIMIT ?", (max_results,))
-            messages = [RawEmail(row["message_id"], row["subject"], row["sender"], row["body"], row["received_at"]) for row in rows]
+            return [RawEmail(row["message_id"], row["subject"], row["sender"], row["body"], row["received_at"]) for row in rows]
         finally:
             connection.close()
-        if watermark is None:
-            return messages
-        return [mail for mail in messages if _epoch(mail.received_at) > watermark]
+
+
+class CompositeEmailSource(EmailSource):
+    """Merge messages from several sources, de-duplicated by message id."""
+    def __init__(self, *sources: EmailSource) -> None:
+        """Store the ordered sources to merge."""
+        self.sources = sources
+
+    def fetch(self, max_results: int = 50, watermark: int | None = None) -> list[RawEmail]:
+        """Return the newest messages across all sources without duplicates."""
+        seen: set[str] = set()
+        merged: list[RawEmail] = []
+        for source in self.sources:
+            for mail in source.fetch(max_results=max_results, watermark=watermark):
+                if mail.message_id in seen:
+                    continue
+                seen.add(mail.message_id)
+                merged.append(mail)
+        merged.sort(key=lambda mail: mail.received_at, reverse=True)
+        return merged[:max_results]
 
 
 class EmailAuthError(RuntimeError):

@@ -49,10 +49,28 @@ def render() -> None:
                 received = datetime.combine(received_date, received_time, tzinfo=ZoneInfo("Asia/Kolkata"))
                 saved = call(raw, "paste", api.paste_email, f"paste-{uuid4().hex}", subject.strip(), sender.strip(), body.strip(), received.astimezone(ZoneInfo("Asia/Kolkata")).isoformat(timespec="seconds"))
                 if saved:
-                    st.success("Email saved. Run sync to classify it.")
+                    result = call(raw, "paste_sync", api.sync_emails, True)
+                    if result:
+                        if result.get("error"):
+                            st.error(result["error"])
+                        elif result.get("skipped"):
+                            st.warning(result.get("reason", "Sync skipped"))
+                        else:
+                            st.success(f"Email saved and classified ({result.get('classified', 0)} message(s)). Check Deadlines and Approvals.")
+                            if result.get("actions"):
+                                st.write("Calendar reminders waiting for approval")
+                                st.json(result["actions"])
+                            if result.get("reminders"):
+                                st.write("Manual reminders (no payment or submission is performed)")
+                                st.json(result["reminders"])
     with deadlines_tab:
-        status = st.selectbox("Status", ["All", "pending", "in_progress", "submitted", "missed", "dismissed"])
-        items = call(raw, "deadlines", api.deadlines, "" if status == "All" else status)
+        status = st.selectbox("Status", ["Active", "pending", "in_progress", "submitted", "missed", "dismissed", "All"])
+        if status in {"Active", "All"}:
+            items = call(raw, "deadlines", api.deadlines, "")
+            if status == "Active" and items is not None:
+                items = [item for item in items if item.get("status") != "dismissed"]
+        else:
+            items = call(raw, "deadlines", api.deadlines, status)
         if items is not None:
             st.dataframe(frame(items), use_container_width=True, hide_index=True)
             for item in items:
