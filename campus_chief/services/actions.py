@@ -8,40 +8,22 @@ from pathlib import Path
 from urllib.parse import quote
 
 from campus_chief.config import settings
+from campus_chief.services.exports import build_vevent, utc_ics, wrap_vcalendar
 from db.db import init_connection
-
-
-def _utc_ics(value: str) -> datetime:
-    """Parse an aware ISO timestamp and convert it to UTC."""
-    parsed = datetime.fromisoformat(value)
-    if parsed.tzinfo is None:
-        raise ValueError("Action timestamps must include a timezone")
-    return parsed.astimezone(timezone.utc)
-
-
-def _escape_ics(value: str) -> str:
-    """Escape text values per the iCalendar text grammar."""
-    return value.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
 
 
 def _write_ics(payload: dict) -> str:
     """Write a single-event VCALENDAR with a 30-minute alarm."""
-    start = _utc_ics(payload["start_at"])
-    end = _utc_ics(payload.get("end_at") or payload["start_at"])
+    start = utc_ics(payload["start_at"])
+    end = utc_ics(payload.get("end_at") or payload["start_at"])
     if end <= start:
         end = start + timedelta(hours=1)
     now = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     uid = f"campus-chief-{now}-{abs(hash(payload.get('title', 'event')))}@localhost"
-    lines = [
-        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Campus Chief of Staff//EN", "CALSCALE:GREGORIAN",
-        "BEGIN:VEVENT", f"UID:{uid}", f"DTSTAMP:{now}", f"DTSTART:{start.strftime('%Y%m%dT%H%M%SZ')}",
-        f"DTEND:{end.strftime('%Y%m%dT%H%M%SZ')}", f"SUMMARY:{_escape_ics(payload['title'])}",
-        "BEGIN:VALARM", "TRIGGER:-PT30M", "ACTION:DISPLAY", f"DESCRIPTION:{_escape_ics(payload['title'])}",
-        "END:VALARM", "END:VEVENT", "END:VCALENDAR",
-    ]
+    content = wrap_vcalendar([build_vevent(uid, start, end, payload["title"], alarm_minutes=30, dtstamp=now)])
     path = settings.data_dir / "exports" / f"action_{now}_{abs(hash(uid))}.ics"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(("\r\n".join(lines) + "\r\n").encode("utf-8"))
+    path.write_bytes(content.encode("utf-8"))
     return str(path)
 
 

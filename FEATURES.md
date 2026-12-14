@@ -8,7 +8,8 @@ Campus Chief of Staff is a local-first assistant for keeping campus schedules, a
 - **Parse academic calendars:** Upload a PDF, extract text and tables, review candidate events and their evidence, edit the results, and commit selected events. Re-uploads of a committed calendar are rejected, duplicates are skipped, and any date/title conflict rejects the whole commit. Scanned PDFs can use local OCR; AI repair is used when extraction needs help. The parser keeps extraction details and reports why it did or did not create events.
 - **Upload a class timetable:** Parse a PDF into weekday/time slots, review and edit them, and commit one active timetable. A second timetable is rejected until the current one is deleted. The timetable drives dashboard classes, chat answers, deadline course matching, and the weekly grid.
 - **Upload and search documents:** Ingest PDFs into the local knowledge base, search their contents, and ask questions with document-based citations.
-- **Track deadlines:** Capture a deadline as a note, or review deadline suggestions extracted from email. Proposed deadlines are shown for review.
+- **Track deadlines:** Capture a deadline as a note, add manual deadlines, update deadline statuses (`pending`, `in_progress`, `submitted`, `missed`, `dismissed`), or review deadline suggestions extracted from email.
+- **Weekly digest & ICS export:** View a 7-day schedule and deadline digest on the Dashboard, and export classes, calendar events, and deadlines to a multi-event `.ics` calendar file.
 - **Review actions before execution:** Suggested actions appear in an approval queue. Users can approve, edit, or reject them; supported actions execute only after approval.
 - **Sync email:** Read email through the configured IMAP source, or paste messages into the app. The app can identify deadline suggestions for review.
 - **Prepare Google Form answers:** Inspect a form and prepare evidence-backed suggested answers. Answers are saved for review; the app does not submit the form.
@@ -22,7 +23,8 @@ The Streamlit console has these pages:
 
 | Page | What it is for |
 |---|---|
-| Dashboard | Daily classes, events, and deadlines |
+| Dashboard | Daily classes, events, deadlines, and 7-day digest |
+| Deadlines | Filter, create, update deadlines, and export `.ics` schedules |
 | Calendar Parser | Parse, inspect, edit, and commit calendar events |
 | Timetable | Upload, review, edit, and commit the active class timetable |
 | Documents | Upload PDFs and manage indexed documents |

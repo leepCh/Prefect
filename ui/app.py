@@ -19,6 +19,7 @@ load_dotenv()
 
 PAGES = (
     ("Dashboard", "dashboard.py", ":material/dashboard:"),
+    ("Deadlines", "deadlines.py", ":material/event_available:"),
     ("Approvals", "approvals.py", ":material/approval:"),
     ("Calendar Parser", "calendar_parser.py", ":material/calendar_month:"),
     ("Timetable", "timetable.py", ":material/schedule:"),
