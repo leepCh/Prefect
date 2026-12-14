@@ -12,7 +12,17 @@ from campus_chief.services.actions import execute_approved_action
 from campus_chief.services.emails import sync_emails
 from campus_chief.services.forms import prepare_form_url, distill_web_form, submit_form_answers
 from campus_chief.services.profile import get_student_profile, save_student_profile
-from campus_chief.services.console import list_documents, list_deadlines, dismiss_deadline, load_demo_seed, set_deadline_due
+from campus_chief.services.console import (
+    create_manual_deadline,
+    dismiss_deadline,
+    get_deadline_summary,
+    list_deadlines,
+    list_documents,
+    load_demo_seed,
+    set_deadline_due,
+    update_deadline_status,
+)
+from campus_chief.services.exports import build_schedule_ics, get_weekly_digest
 from campus_chief.services.knowledge import search_knowledge_base
 from campus_chief.config import settings
 from pathlib import Path
@@ -36,6 +46,29 @@ class ApproveRequest(BaseModel):
 class DueDateRequest(BaseModel):
     """Resolved due timestamp for a deadline that was saved without a date."""
     due_at: str
+
+
+class ManualDeadlineRequest(BaseModel):
+    """Payload for creating a manual deadline directly."""
+    title: str
+    due_at: str | None = None
+    course_code: str | None = None
+    summary: str | None = None
+    submission_channel: str = "online_public"
+
+
+class DeadlineStatusRequest(BaseModel):
+    """Target lifecycle status for an existing deadline."""
+    status: str
+
+
+class ScheduleExportRequest(BaseModel):
+    """Date range and item toggles for generating a multi-event ICS file."""
+    start_date: str
+    end_date: str
+    include_classes: bool = True
+    include_events: bool = True
+    include_deadlines: bool = True
 
 
 class PasteEmail(BaseModel):
@@ -74,6 +107,15 @@ class StudentProfileRequest(BaseModel):
 def schedule(start: str, end: str) -> dict:
     """Get daily timetable, calendar events and deadlines."""
     return get_schedule_and_deadlines(start, end)
+
+
+@router.get("/schedule/digest")
+def schedule_digest(start: str | None = None, days: int = 7) -> dict:
+    """Summarize classes, events, and deadlines across a multi-day window."""
+    try:
+        return get_weekly_digest(start_date=start, days=days)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.post("/capture/verbal")
@@ -157,6 +199,41 @@ def deadlines_list(status: str | None = None) -> list[dict]:
         raise HTTPException(422, str(exc)) from exc
 
 
+@router.post("/deadlines")
+def deadline_create(body: ManualDeadlineRequest) -> dict:
+    """Create a manual deadline directly."""
+    try:
+        return create_manual_deadline(
+            body.title,
+            body.due_at,
+            course_code=body.course_code,
+            summary=body.summary,
+            submission_channel=body.submission_channel,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/deadlines/summary")
+def deadlines_summary(reference_iso: str | None = None) -> dict:
+    """Return status counts, overdue items, and upcoming deadlines."""
+    try:
+        return get_deadline_summary(reference_iso=reference_iso)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.patch("/deadlines/{deadline_id}/status")
+def deadline_update_status(deadline_id: int, body: DeadlineStatusRequest) -> dict:
+    """Update a deadline's lifecycle status."""
+    try:
+        return update_deadline_status(deadline_id, body.status)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @router.post("/deadlines/{deadline_id}/due")
 def deadline_set_due(deadline_id: int, body: DueDateRequest) -> dict[str, bool]:
     """Resolve a needs_date deadline from the Approvals or Dashboard UI."""
@@ -216,6 +293,21 @@ def student_profile_put(body: StudentProfileRequest) -> dict[str, bool]:
     """Save the user's profile and optional application details locally."""
     try:
         return save_student_profile(body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/exports/ics")
+def export_schedule_ics(body: ScheduleExportRequest) -> dict:
+    """Generate a multi-event ICS calendar export for the selected date range."""
+    try:
+        return build_schedule_ics(
+            body.start_date,
+            body.end_date,
+            include_classes=body.include_classes,
+            include_events=body.include_events,
+            include_deadlines=body.include_deadlines,
+        )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 

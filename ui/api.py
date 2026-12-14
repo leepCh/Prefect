@@ -66,6 +66,14 @@ def schedule(start: str, end: str) -> dict:
     return request("GET", "/schedule", params={"start": start, "end": end})
 
 
+def schedule_digest(start: str | None = None, days: int = 7) -> dict:
+    """Fetch a multi-day digest of classes, events, and deadlines."""
+    params: dict[str, Any] = {"days": days}
+    if start:
+        params["start"] = start
+    return request("GET", "/schedule/digest", params=params)
+
+
 def parse_calendar(file_name: str, content: bytes, academic_year_hint: str, mode: str) -> dict:
     """Upload and parse an academic calendar PDF for review."""
     return request("POST", "/calendar/parse", data={"academic_year_hint": academic_year_hint, "mode": mode, "commit": "false"}, files={"file": (file_name, content, "application/pdf")}, timeout=LONG_TIMEOUT)
@@ -171,9 +179,63 @@ def download_export(filename: str) -> bytes:
     return request("GET", f"/exports/{filename}", raw=True)
 
 
+def export_schedule_ics(
+    start_date: str,
+    end_date: str,
+    *,
+    include_classes: bool = True,
+    include_events: bool = True,
+    include_deadlines: bool = True,
+) -> dict:
+    """Generate a multi-event ICS file for a date range."""
+    return request(
+        "POST",
+        "/exports/ics",
+        json_body={
+            "start_date": start_date,
+            "end_date": end_date,
+            "include_classes": include_classes,
+            "include_events": include_events,
+            "include_deadlines": include_deadlines,
+        },
+    )
+
+
 def deadlines(status: str = "") -> list[dict]:
     """List deadlines with an optional status filter."""
     return request("GET", "/deadlines", params={"status": status} if status else None)
+
+
+def deadlines_summary() -> dict:
+    """Fetch deadline status counts, overdue items, and upcoming deadlines."""
+    return request("GET", "/deadlines/summary")
+
+
+def create_deadline(
+    title: str,
+    due_at: str | None = None,
+    *,
+    course_code: str | None = None,
+    summary: str | None = None,
+    submission_channel: str = "online_public",
+) -> dict:
+    """Create a manual deadline."""
+    return request(
+        "POST",
+        "/deadlines",
+        json_body={
+            "title": title,
+            "due_at": due_at,
+            "course_code": course_code,
+            "summary": summary,
+            "submission_channel": submission_channel,
+        },
+    )
+
+
+def update_deadline_status(deadline_id: int, status: str) -> dict:
+    """Update a deadline's lifecycle status."""
+    return request("PATCH", f"/deadlines/{deadline_id}/status", json_body={"status": status})
 
 
 def dismiss_deadline(deadline_id: int) -> dict:
@@ -209,16 +271,6 @@ def prepare_form(url: str) -> dict:
 def submit_form_answers(action_id: int, answers: dict[str, str], remember_profile: bool = False) -> dict:
     """Add answers to a pending form action."""
     return request("POST", "/forms/answers", json_body={"action_id": action_id, "answers": answers, "remember_profile": remember_profile})
-
-
-def student_profile() -> dict:
-    """Read the local student profile used as form evidence."""
-    return request("GET", "/profile")
-
-
-def save_student_profile(profile: dict) -> dict:
-    """Save the local student profile and its optional application details."""
-    return request("PUT", "/profile", json_body=profile)
 
 
 def student_profile() -> dict:

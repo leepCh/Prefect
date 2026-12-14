@@ -47,6 +47,17 @@ def render() -> None:
             st.dataframe(frame(due, ["title", "course_code", "due_at", "status"]), use_container_width=True, hide_index=True)
         else:
             st.info("No schedule data for this day.")
+    digest = call(raw, "digest", api.schedule_digest, selected.isoformat(), 7)
+    if isinstance(digest, dict) and digest:
+        with st.expander("7-day digest"):
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Classes (7d)", int(digest.get("total_classes", 0)))
+            m2.metric("Deadlines (7d)", len(digest.get("deadlines_in_window") or []))
+            m3.metric("Overdue", int(digest.get("overdue_count", 0)))
+            m4.metric("Holiday / Exam days", f"{int(digest.get('holiday_days', 0))} / {int(digest.get('exam_days', 0))}")
+            upcoming = digest.get("deadlines_in_window") or []
+            if upcoming:
+                st.dataframe(frame(upcoming, ["title", "course_code", "due_at", "status"]), use_container_width=True, hide_index=True)
     raw_response(raw)
 
 

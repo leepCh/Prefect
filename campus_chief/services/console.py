@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta
 import hashlib
 import json
 import os
 from pathlib import Path
 
 from campus_chief.config import settings
-from campus_chief.timeutil import day_bounds, now_ist
+from campus_chief.timeutil import day_bounds, iso_timestamp, normalize_datetime, now_ist
 from db.db import init_connection
+
+VALID_DEADLINE_STATUSES = ("pending", "in_progress", "submitted", "missed", "dismissed")
+VALID_SUBMISSION_CHANNELS = ("offline_physical", "portal_auth_walled", "online_public", "web_form")
 
 
 def list_documents() -> list[dict]:
@@ -61,6 +64,114 @@ def dismiss_deadline(deadline_id: int) -> bool:
         return cursor.rowcount > 0
     finally:
         connection.close()
+
+
+def create_manual_deadline(
+    title: str,
+    due_at: str | None = None,
+    *,
+    course_code: str | None = None,
+    summary: str | None = None,
+    submission_channel: str = "online_public",
+    db_path: str | Path | None = None,
+) -> dict:
+    """Create a manual deadline record with validation and idempotent deduplication."""
+    cleaned_title = " ".join((title or "").split())
+    if not cleaned_title:
+        raise ValueError("title must not be empty")
+    if submission_channel not in VALID_SUBMISSION_CHANNELS:
+        raise ValueError(f"submission_channel must be one of {', '.join(VALID_SUBMISSION_CHANNELS)}")
+
+    normalized_due: str | None = None
+    status = "needs_date"
+    if due_at is not None and str(due_at).strip():
+        parsed = datetime.fromisoformat(str(due_at).strip())
+        normalized_due = iso_timestamp(normalize_datetime(parsed))
+        status = "pending"
+
+    cleaned_course = (course_code or "").strip().upper() or None
+    cleaned_summary = (summary or "").strip() or None
+    dedupe_raw = f"manual|{' '.join(cleaned_title.casefold().split())}|{(normalized_due or 'needs-date')[:10]}"
+    dedupe_key = hashlib.sha1(dedupe_raw.encode("utf-8")).hexdigest()
+
+    connection = init_connection(db_path or settings.db_path)
+    try:
+        cursor = connection.execute(
+            "INSERT OR IGNORE INTO deadlines(course_code,title,due_at,source_type,submission_channel,details_accessible,summary,dedupe_key,status) "
+            "VALUES(?,?,?,?,?,1,?,?,?)",
+            (cleaned_course, cleaned_title, normalized_due, "manual", submission_channel, cleaned_summary, dedupe_key, status),
+        )
+        row = connection.execute("SELECT * FROM deadlines WHERE dedupe_key=?", (dedupe_key,)).fetchone()
+        connection.commit()
+        result = dict(row)
+        result["inserted"] = bool(cursor.rowcount)
+        return result
+    finally:
+        connection.close()
+
+
+def update_deadline_status(
+    deadline_id: int,
+    status: str,
+    db_path: str | Path | None = None,
+) -> dict:
+    """Transition a deadline to a validated lifecycle status."""
+    if status not in VALID_DEADLINE_STATUSES:
+        raise ValueError(f"status must be one of {', '.join(VALID_DEADLINE_STATUSES)}")
+    connection = init_connection(db_path or settings.db_path)
+    try:
+        existing = connection.execute("SELECT * FROM deadlines WHERE deadline_id=?", (deadline_id,)).fetchone()
+        if existing is None:
+            raise KeyError(f"Unknown deadline id: {deadline_id}")
+        if status in {"pending", "in_progress"} and not existing["due_at"]:
+            raise ValueError("Cannot mark a needs_date deadline active before setting due_at")
+        connection.execute("UPDATE deadlines SET status=? WHERE deadline_id=?", (status, deadline_id))
+        updated = connection.execute("SELECT * FROM deadlines WHERE deadline_id=?", (deadline_id,)).fetchone()
+        connection.commit()
+        return dict(updated)
+    finally:
+        connection.close()
+
+
+def get_deadline_summary(
+    reference_iso: str | None = None,
+    db_path: str | Path | None = None,
+) -> dict:
+    """Return deadline status counts, overdue items, and upcoming deadlines."""
+    ref = normalize_datetime(datetime.fromisoformat(reference_iso)) if reference_iso else now_ist()
+    week_ahead = ref + timedelta(days=7)
+    connection = init_connection(db_path or settings.db_path)
+    try:
+        rows = [dict(r) for r in connection.execute("SELECT * FROM deadlines ORDER BY COALESCE(due_at, '9999-12-31'), deadline_id")]
+    finally:
+        connection.close()
+
+    counts = {name: 0 for name in (*VALID_DEADLINE_STATUSES, "needs_date")}
+    overdue: list[dict] = []
+    due_soon: list[dict] = []
+
+    for row in rows:
+        st_name = row.get("status") or "pending"
+        counts[st_name] = counts.get(st_name, 0) + 1
+        due_raw = row.get("due_at")
+        if st_name in {"pending", "in_progress"} and due_raw:
+            try:
+                due_dt = normalize_datetime(datetime.fromisoformat(due_raw))
+            except ValueError:
+                continue
+            if due_dt < ref:
+                overdue.append(row)
+            elif due_dt <= week_ahead:
+                due_soon.append(row)
+
+    return {
+        "total": len(rows),
+        "counts": counts,
+        "overdue_count": len(overdue),
+        "due_soon_count": len(due_soon),
+        "overdue": overdue,
+        "due_soon": due_soon,
+    }
 
 
 def load_demo_seed() -> dict[str, int]:
